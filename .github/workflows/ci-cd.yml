@@ -1,0 +1,158 @@
+name: Just-a-Guard CI/CD
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  GO_VERSION: '1.23'
+
+jobs:
+  # 1. CI : Validation du Core en pur Go (strictement sans CGO)
+  test-core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./core
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Configurer Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+
+      - name: Vérifier le formatage et l'analyse statique
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+
+      - name: Exécuter les tests unitaires
+        run: go test -v ./...
+
+  # 2. CD : Compilation croisée de la CLI (Pur Go, zéro CGO)
+  build-cli:
+    needs: test-core
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./core
+    strategy:
+      matrix:
+        os: [linux, windows, darwin]
+        arch: [amd64, arm64]
+    env:
+      CGO_ENABLED: 0
+      GOOS: ${{ matrix.os }}
+      GOARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+
+      - name: Compiler le binaire CLI
+        run: |
+          EXT=""
+          if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+          go build -ldflags="-s -w" -o ../dist/just-a-guard-cli-${GOOS}-${GOARCH}${EXT} ./cmd/cli
+
+      - name: Archiver le binaire CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/
+
+  # 3. CD : Génération de justaguard.aar + Build APK Android (Kotlin/Compose)
+  build-android:
+    needs: test-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurer Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+
+      - name: Configurer Java 17 (pour Gradle & gomobile)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurer le NDK Android
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26d
+
+      - name: Générer justaguard.aar depuis core/
+        working-directory: ./core
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          mkdir -p ../clients/android/app/libs
+          gomobile bind -target=android -androidapi 24 -ldflags="-s -w" -o ../clients/android/app/libs/justaguard.aar .
+
+      - name: Compiler l'application Android (APK Debug)
+        working-directory: ./clients/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Archiver l'APK et la librairie AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-artifacts
+          path: |
+            clients/android/app/libs/justaguard.aar
+            clients/android/app/build/outputs/apk/debug/*.apk
+
+  # 4. CD : Compilation de l'agent Desktop (Gio UI)
+  # build-desktop-gio:
+  #   needs: test-core
+  #   strategy:
+  #     fail-fast: false
+  #     matrix:
+  #       os: [ubuntu-latest, windows-latest, macos-latest]
+  #   runs-on: ${{ matrix.os }}
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #
+  #     - name: Configurer Go
+  #       uses: actions/setup-go@v5
+  #       with:
+  #         go-version: ${{ env.GO_VERSION }}
+  #         cache-dependency-path: |
+  #           core/go.sum
+  #           clients/desktop/go.sum
+  #
+  #     - name: Installer les dépendances graphiques (Linux uniquement)
+  #       if: runner.os == 'Linux'
+  #       run: |
+  #         sudo apt-get update
+  #         sudo apt-get install -y gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+  #
+  #     - name: Installer gogio et compiler l'application
+  #       working-directory: ./clients/desktop
+  #       run: |
+  #         go install gioui.org/cmd/gogio@latest
+  #         mkdir -p ../../dist/desktop
+  #         gogio -target ${{ runner.os == 'Linux' && 'linux' || (runner.os == 'Windows' && 'windows' || 'macos') }} -o ../../dist/desktop/just-a-guard .
+  #
+  #     - name: Archiver le binaire Desktop
+  #       uses: actions/upload-artifact@v4
+  #       with:
+  #         name: desktop-gio-${{ runner.os }}
+  #         path: dist/desktop/
