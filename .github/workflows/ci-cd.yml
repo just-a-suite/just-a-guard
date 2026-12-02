@@ -7,7 +7,7 @@ on:
     branches: [ dev, main ]
 
 env:
-  GO_VERSION: '1.23'
+  GO_VERSION: '1.26'
 
 jobs:
   # 1. CI : Validation du Core en pur Go (strictement sans CGO)
@@ -20,10 +20,10 @@ jobs:
       CGO_ENABLED: 0
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurer Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
@@ -52,8 +52,8 @@ jobs:
       GOOS: ${{ matrix.os }}
       GOARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
@@ -65,7 +65,7 @@ jobs:
           go build -ldflags="-s -w" -o ../dist/just-a-guard-cli-${GOOS}-${GOARCH}${EXT} ./cmd/cli
 
       - name: Archiver le binaire CLI
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
@@ -75,19 +75,19 @@ jobs:
     needs: test-core
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Configurer Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
 
-      - name: Configurer Java 17 (pour Gradle & gomobile)
-        uses: actions/setup-java@v4
+      - name: Configurer Java 21 (pour Gradle & gomobile)
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Configurer le NDK Android
         uses: nttld/setup-ndk@v1
@@ -112,7 +112,7 @@ jobs:
           ./gradlew assembleDebug
 
       - name: Archiver l'APK et la librairie AAR
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-release-artifacts
           path: |
