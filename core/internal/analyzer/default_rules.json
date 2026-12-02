@@ -1,0 +1,61 @@
+{
+  "version": "2026.12.02",
+  "shorteners": [
+    "bit.ly",
+    "tinyurl.com",
+    "t.co",
+    "goo.gl",
+    "ow.ly",
+    "is.gd",
+    "rb.gy",
+    "cutt.ly",
+    "shorturl.at"
+  ],
+  "risky_tlds": [
+    ".xyz",
+    ".top",
+    ".icu",
+    ".vip",
+    ".click",
+    ".link",
+    ".buzz",
+    ".shop",
+    ".online",
+    ".site",
+    ".info"
+  ],
+  "protected_brands": {
+    "ameli": ["ameli.fr"],
+    "impots": ["impots.gouv.fr"],
+    "dgfip": ["impots.gouv.fr", "economie.gouv.fr"],
+    "chronopost": ["chronopost.fr"],
+    "colissimo": ["laposte.fr", "colissimo.fr"],
+    "laposte": ["laposte.fr"],
+    "mondialrelay": ["mondialrelay.fr"],
+    "critair": ["certificat-air.gouv.fr"],
+    "antai": ["antai.gouv.fr"],
+    "caf": ["caf.fr"],
+    "doctolib": ["doctolib.fr"],
+    "leboncoin": ["leboncoin.fr"],
+    "netflix": ["netflix.com"],
+    "paypal": ["paypal.com"],
+    "sncf": ["sncf-connect.com", "sncf.com"]
+  },
+  "urgency_keywords": [
+    "dernier rappel",
+    "derniere chance",
+    "avant suspension",
+    "compte suspendu",
+    "compte bloque",
+    "amende impayee",
+    "colis en attente",
+    "reprogrammation",
+    "frais de livraison",
+    "carte vitale",
+    "expiration immediate",
+    "action requise",
+    "echec de livraison",
+    "regulariser votre situation"
+  ],
+  "known_phishing_domains": []
+}
