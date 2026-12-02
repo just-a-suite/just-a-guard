@@ -3,6 +3,7 @@ package analyzer
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -151,12 +152,7 @@ func tokenizeHost(host string) []string {
 }
 
 func containsToken(tokens []string, target string) bool {
-	for _, t := range tokens {
-		if t == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tokens, target)
 }
 
 func containsNonASCII(s string) bool {
@@ -184,10 +180,8 @@ func escalate(res *Result, target ThreatLevel) {
 }
 
 func appendUniqueReason(res *Result, reason string) {
-	for _, r := range res.Reasons {
-		if r == reason {
-			return
-		}
+	if slices.Contains(res.Reasons, reason) {
+		return
 	}
 	res.Reasons = append(res.Reasons, reason)
 }

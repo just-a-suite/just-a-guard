@@ -19,20 +19,21 @@ Les solutions classiques sont souvent payantes, complexes, ou interrogent des se
 ## ✨ Ce que fait `just-a-guard`
 
 1. **Analyse locale temps réel des messages & liens (Anti-Phishing) :**
-   * Détection structurelle des liens trompeurs (homoglyphes, domaines sosies, raccourcisseurs d'URL, extensions à risque).
+   * Détection structurelle des liens trompeurs (homoglyphes IDN/Punycode, pièges `@`, adresses IP brutes, domaines sosies, raccourcisseurs d'URL, extensions à risque).
    * Comparaison instantanée avec une base locale de domaines officiels et de menaces connues.
    * Repérage des schémas d'urgence artificielle et explication simple en français clair (*pourquoi* le message est risqué).
 
 2. **Garde-fou contextuel en direct (Anti-Ingénierie Sociale) :**
    * Détecte la combinaison critique : **Communication active (appel inconnu / visioconférence) + Accès à un contexte sensible (banque, crypto, code OTP)**.
+   * Maintient une fenêtre de vigilance post-appel (*cooldown*) même si l'interlocuteur fait raccrocher brièvement avant l'ouverture de l'application bancaire.
    * Déclenche une alerte visuelle immédiate pour briser l'effet de sidération et vous laisser reprendre votre souffle avant de valider quoi que ce soit.
 
 ---
 
 ## 🔒 Engagement Vie Privée (Analyse Hors-Ligne & Cloisonnement)
 
-* **Zéro fuite lors de l'analyse :** Lorsqu'un message ou un événement arrive, **aucune requête réseau n'est émise**. Le moteur d'analyse (`analyzer`) et la machine à états (`session`) n'importent aucune bibliothèque réseau : vos données ne quittent jamais la mémoire vive de votre appareil.
-* **Mises à jour anonymes des définitions :** Un module cloisonné (`updater`) télécharge périodiquement en arrière-plan (et uniquement si vous l'autorisez) les listes publiques de nouveaux domaines malveillants (type *OpenPhish* / *URLhaus*), exactement comme un antivirus met à jour sa base de signatures sans jamais révéler ce qu'il analyse chez vous.
+* **Zéro fuite lors de l'analyse :** Lorsqu'un message ou un événement arrive, **aucune requête réseau n'est émise**. Les packages `analyzer`, `session` et `rules` n'importent aucune bibliothèque réseau (vérifié automatiquement par analyse statique AST dans nos tests unitaires) : vos données ne quittent jamais la mémoire vive de votre appareil.
+* **Mises à jour anonymes des définitions :** Un module cloisonné (`updater`) télécharge périodiquement en arrière-plan (et uniquement si vous l'autorisez) le fichier de définitions communautaires (`default_rules.json`) et les listes publiques de domaines malveillants (type *OpenPhish*), puis recharge le moteur à chaud sans redémarrage.
 * **Zéro compte, zéro télémétrie, zéro publicité :** Tout le code source est librement auditable sur ce dépôt.
 
 ---
@@ -44,18 +45,23 @@ Le dépôt est organisé en monorepo autour d'un moteur Go unique et portable, a
 ```text
 just-a-guard/
 ├── core/                        # Moteur d'analyse 100 % Go (agnostique de l'OS)
-│   ├── go.mod                   # Module autonome : ://github.com
-│   ├── guard.go                 # Façade publique FFI exposée aux clients (gomobile / cgo)
-│   ├── types.go                 # Structures d'entrée/sortie plates (Verdict, ContextEvent...)
+│   ├── go.mod                   # Module autonome : just-a-guard/core
+│   ├── guard.go                 # Façade publique FFI exposée aux clients (gomobile / Go)
+│   ├── types.go                 # Structures d'entrée/sortie plates (Verdict, ThreatLevel...)
+│   ├── guard_test.go            # Tests de bout en bout + vérification AST zéro-réseau
+│   ├── rules/                   # Définitions partagées (embarquées via //go:embed)
+│   │   ├── default_rules.json   # Fichier maître des règles (marques, banques, mots-clés)
+│   │   ├── rules.go             # Parsing unifié, normalisation et fusion règles utilisateur
+│   │   └── rules_test.go        # Validation de l'intégrité du JSON embarqué et des fusions
 │   ├── cmd/
 │   │   └── cli/                 # Outil en ligne de commande pour tests et audits sur PC
 │   └── internal/
 │       ├── analyzer/            # Analyse temps réel 100 % hors-ligne (zéro réseau)
 │       ├── session/             # Machine à états contextuelle (communication + action sensible)
-│       └── updater/             # Téléchargement cloisonné des listes de menaces publiques
+│       └── updater/             # Téléchargement cloisonné et cache disque atomique
 ├── clients/                     # Enveloppes natives spécifiques à chaque plateforme
 │   ├── android/                 # Application Android native (Kotlin + Jetpack Compose)
-│   └── desktop/                 # [À venir] Agent Desktop (Windows / Linux / macOS)
+│   └── desktop/                 # [À venir] Agent Desktop (Wails / Fyne — Windows / Linux / macOS)
 ├── scripts/                     # Automatisation des builds multi-cibles
 │   ├── build-android.sh         # Génère l'archive native Android (.aar via gomobile)
 │   └── build-cli.sh             # Compile la CLI multiplateforme
@@ -76,18 +82,12 @@ Pour comprendre le fonctionnement interne et les choix techniques, consultez [do
 ### Tester le moteur Go sur PC (Windows / Linux / macOS)
 ```bash
 cd core
-go test ./...
+go test -v ./...
 go run ./cmd/cli
 ```
 
-### Compiler les cibles via les scripts
-```bash
-# Compiler la CLI
-./scripts/build-cli.sh
-
-# Générer la bibliothèque native Android (.aar)
-./scripts/build-android.sh
-```
+### Contribuer aux règles de détection
+Vous souhaitez ajouter un organisme français fréquemment usurpé ou une application bancaire à protéger ? Modifiez simplement [`core/rules/default_rules.json`](core/rules/default_rules.json) et lancez `go test -v ./rules` pour valider automatiquement l'intégrité du fichier JSON avant d'ouvrir une Pull Request.
 
 ---
 
