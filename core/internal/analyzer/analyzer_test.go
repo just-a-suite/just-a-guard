@@ -156,21 +156,24 @@ func TestAnalyzeMessage(t *testing.T) {
 func TestDynamicRulesReloadAndUserMerge(t *testing.T) {
 	defer ResetDefaultRules()
 
-	// 1. Rechargement dynamique depuis l'updater + surcharge utilisateur
 	remoteJSON := []byte(`{
 		"version": "2026.12.99",
-		"shorteners": ["nouveau-raccourcisseur.io"],
-		"risky_tlds": [".scam"],
-		"protected_brands": {
-			"vinted": ["vinted.fr"]
-		},
-		"urgency_keywords": ["paiement bloqué"],
-		"known_phishing_domains": ["piege-total.org"]
+		"analyzer": {
+			"shorteners": ["nouveau-raccourcisseur.io"],
+			"risky_tlds": [".scam"],
+			"protected_brands": {
+				"vinted": ["vinted.fr"]
+			},
+			"urgency_keywords": ["paiement bloqué"],
+			"known_phishing_domains": ["piege-total.org"]
+		}
 	}`)
 
 	userJSON := []byte(`{
-		"protected_brands": {
-			"mabanque": ["mabanque-officielle.fr"]
+		"analyzer": {
+			"protected_brands": {
+				"mabanque": ["mabanque-officielle.fr"]
+			}
 		}
 	}`)
 
@@ -182,26 +185,22 @@ func TestDynamicRulesReloadAndUserMerge(t *testing.T) {
 		t.Errorf("Version attendue 2026.12.99, obtenue %s", CurrentRulesVersion())
 	}
 
-	// Test de la nouvelle marque distante (Vinted)
 	resVinted := AnalyzeMessage("VINTED", "Votre vente est finalisée : https://vinted-paiement-securise.fr")
 	if resVinted.Level != LevelCritical {
 		t.Errorf("Attendu LevelCritical pour sosie Vinted, obtenu %v", resVinted.Level)
 	}
 
-	// Test de la marque personnalisée utilisateur (mabanque)
 	resBanque := AnalyzeMessage("ALERTE", "Connectez-vous sur https://mabanque-securite.com")
 	if resBanque.Level != LevelCritical {
 		t.Errorf("Attendu LevelCritical pour règle utilisateur mabanque, obtenu %v", resBanque.Level)
 	}
 
-	// Test d'un sous-domaine d'un domaine bloqué par liste phishing externe
 	UpdateKnownPhishingDomains([]string{"piege-total.org"})
 	resKnown := AnalyzeMessage("INFO", "Cliquez ici : https://piege-total.org")
 	if resKnown.Level != LevelCritical {
 		t.Errorf("Attendu LevelCritical pour domaine connu dans la liste noire, obtenu %v", resKnown.Level)
 	}
 
-	// 2. Garde-fou : rejet d'un JSON vide ou corrompu sans écraser les règles actives
 	if err := ReloadRulesFromJSON([]byte(`{}`), nil); err == nil {
 		t.Errorf("Un JSON vide aurait dû être rejeté")
 	}

@@ -1,0 +1,111 @@
+{
+  "version": "2026.12.02",
+  "analyzer": {
+    "shorteners": [
+      "bit.ly",
+      "tinyurl.com",
+      "t.co",
+      "goo.gl",
+      "ow.ly",
+      "is.gd",
+      "rb.gy",
+      "cutt.ly",
+      "shorturl.at"
+    ],
+    "risky_tlds": [
+      ".xyz",
+      ".top",
+      ".icu",
+      ".vip",
+      ".click",
+      ".link",
+      ".buzz",
+      ".shop",
+      ".online",
+      ".site",
+      ".info"
+    ],
+    "protected_brands": {
+      "ameli": ["ameli.fr"],
+      "impots": ["impots.gouv.fr"],
+      "dgfip": ["impots.gouv.fr", "economie.gouv.fr"],
+      "chronopost": ["chronopost.fr"],
+      "colissimo": ["laposte.fr", "colissimo.fr"],
+      "laposte": ["laposte.fr"],
+      "mondialrelay": ["mondialrelay.fr"],
+      "critair": ["certificat-air.gouv.fr"],
+      "antai": ["antai.gouv.fr"],
+      "caf": ["caf.fr"],
+      "doctolib": ["doctolib.fr"],
+      "leboncoin": ["leboncoin.fr"],
+      "netflix": ["netflix.com"],
+      "paypal": ["paypal.com"],
+      "sncf": ["sncf-connect.com", "sncf.com"]
+    },
+    "urgency_keywords": [
+      "dernier rappel",
+      "derniere chance",
+      "avant suspension",
+      "compte suspendu",
+      "compte bloque",
+      "amende impayee",
+      "colis en attente",
+      "reprogrammation",
+      "frais de livraison",
+      "carte vitale",
+      "expiration immediate",
+      "action requise",
+      "echec de livraison",
+      "regulariser votre situation"
+    ],
+    "known_phishing_domains": []
+  },
+  "session": {
+    "post_call_cooldown_seconds": 120,
+    "otp_burst_window_seconds": 180,
+    "otp_burst_threshold": 2,
+    "sensitive_packages": [
+      "com.boursorama.android.clients",
+      "net.bnpparibas.mescomptes",
+      "fr.creditagricole.androidapp",
+      "com.caisseepargne.android.mobilebanking",
+      "fr.banquepopulaire.cyberplus",
+      "mobi.societegenerale.mobile.lappli",
+      "fr.lcl.android.customerarea",
+      "fr.labanquepostale.account",
+      "com.revolut.revolut",
+      "de.number26.android",
+      "com.lydia",
+      "com.paypal.android.p2pmobile",
+      "com.binance.dev",
+      "com.coinbase.android",
+      "fr.gouv.finances.smartphone.android"
+    ],
+    "sensitive_domains": [
+      "boursobank.com",
+      "mabanque.bnpparibas",
+      "credit-agricole.fr",
+      "caisse-epargne.fr",
+      "banquepopulaire.fr",
+      "particuliers.sg.fr",
+      "lcl.fr",
+      "labanquepostale.fr",
+      "revolut.com",
+      "n26.com",
+      "impots.gouv.fr",
+      "ameli.fr"
+    ],
+    "otp_keywords": [
+      "code de securite",
+      "code de confirmation",
+      "code de validation",
+      "3d secure",
+      "3d-secure",
+      "ne communiquez jamais",
+      "ne partagez jamais ce code",
+      "authentification forte",
+      "code unique",
+      "otp"
+    ]
+  }
+}
