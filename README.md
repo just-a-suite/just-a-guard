@@ -86,6 +86,15 @@ go test -v ./...
 go run ./cmd/cli
 ```
 
+### Compiler les cibles via les scripts
+```bash
+# Compiler la CLI
+./scripts/build-cli.sh
+
+# Générer la bibliothèque native Android (.aar)
+./scripts/build-android.sh
+```
+
 ### Contribuer aux règles de détection
 Vous souhaitez ajouter un organisme français fréquemment usurpé ou une application bancaire à protéger ? Modifiez simplement [`core/rules/default_rules.json`](core/rules/default_rules.json) et lancez `go test -v ./rules` pour valider automatiquement l'intégrité du fichier JSON avant d'ouvrir une Pull Request.
 
