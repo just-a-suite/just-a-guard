@@ -132,3 +132,10 @@ func (g *Guard) SyncDefinitions(timeoutSeconds int) (string, error) {
 func (g *Guard) CurrentRulesVersion() string {
 	return analyzer.CurrentRulesVersion()
 }
+
+// SetRulesChannel permet de choisir le canal de mise à jour des règles ("main" pour stable, "dev" pour bêta).
+func (g *Guard) SetRulesChannel(channel string) {
+	if g.updater != nil {
+		g.updater.SetChannel(channel)
+	}
+}
