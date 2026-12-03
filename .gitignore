@@ -11,6 +11,9 @@
 /bin/
 /dist/
 
+# Binaires et exécutables Android
+*.aar
+
 # Fichiers de test et de couverture
 *.test
 *.out

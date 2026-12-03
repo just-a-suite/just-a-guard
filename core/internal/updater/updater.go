@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	DefaultRulesURL     = "https://githubusercontent.com/just-a-suite/just-a-guard/main/core/rules/default_rules.json"
+	rawGitHubBase       = "https://raw.githubusercontent.com/just-a-suite/just-a-guard"
+	rulesRelativePath   = "core/rules/default_rules.json"
 	DefaultOpenPhishURL = "https://openphish.com/feed.txt"
 
 	maxDownloadBytes = 5 * 1024 * 1024
@@ -48,12 +49,28 @@ type Updater struct {
 	mu  sync.Mutex
 }
 
+// RulesURLForChannel construit l'URL des règles selon le canal ("main" ou "dev").
+func RulesURLForChannel(channel string) string {
+	ch := strings.ToLower(strings.TrimSpace(channel))
+	if ch != "dev" {
+		ch = "main"
+	}
+	return fmt.Sprintf("%s/%s/%s", rawGitHubBase, ch, rulesRelativePath)
+}
+
+// SetChannel permet de basculer dynamiquement entre la branche stable ("main") et développement ("dev").
+func (u *Updater) SetChannel(channel string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.cfg.RulesURL = RulesURLForChannel(channel)
+}
+
 func New(cfg Config) (*Updater, error) {
 	if strings.TrimSpace(cfg.StorageDir) == "" {
 		return nil, errors.New("updater: StorageDir est obligatoire")
 	}
 	if cfg.RulesURL == "" {
-		cfg.RulesURL = DefaultRulesURL
+		cfg.RulesURL = RulesURLForChannel("main")
 	}
 	if cfg.PhishFeedURL == "" {
 		cfg.PhishFeedURL = DefaultOpenPhishURL
