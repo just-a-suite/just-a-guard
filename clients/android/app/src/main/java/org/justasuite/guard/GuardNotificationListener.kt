@@ -1,20 +1,25 @@
 package org.justasuite.guard
 
 import android.app.Notification
+import android.os.Build
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
+import androidx.core.os.BundleCompat
 
 class GuardNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        // Préchauffe le moteur Go en mémoire dès que le service démarre
+        Log.i(TAG, "Service connecté et actif")
         GuardManager.getInstance(this)
         AlertHelper.createNotificationChannel(this)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
+        Log.d(TAG, "Notif reçue de : ${sbn.packageName}")
 
         // 1. Ne jamais s'auto-analyser (évite toute boucle infinie)
         if (sbn.packageName == packageName) return
@@ -27,15 +32,30 @@ class GuardNotificationListener : NotificationListenerService() {
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
 
-        // Privilégier EXTRA_BIG_TEXT car les SMS longs y figurent en entier (sans troncature "...")
-        val body = bigText.ifEmpty { text }
+        // 3. Fallback moderne sans deprecation pour les conversations groupées (MessagingStyle / Google Messages)
+        val messagesText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            BundleCompat.getParcelableArray(extras, Notification.EXTRA_MESSAGES, Bundle::class.java)
+                ?.mapNotNull { (it as? Bundle)?.getCharSequence("text")?.toString() }
+                ?.joinToString("\n")
+                .orEmpty()
+        } else {
+            ""
+        }
+
+        val body = bigText.ifEmpty { text }.ifEmpty { messagesText }
+        Log.d(TAG, "Sender='$sender' | Body='$body'")
         if (body.isBlank()) return
 
-        // 3. Analyse 100 % hors-ligne en RAM via le moteur Go
+        // 4. Analyse 100 % hors-ligne en RAM via le moteur Go
         val verdict = GuardManager.analyzeMessage(this, sender.ifEmpty { sbn.packageName }, body)
+        Log.d(TAG, "Verdict level=${verdict.level} | reasons=${verdict.reasonsJoined}")
 
-        // 4. Déclenchement d'une alerte immédiate si menace détectée
+        // 5. Déclenchement d'une alerte immédiate si menace détectée
         val label = sender.ifEmpty { "Message suspect" }
         AlertHelper.showThreatAlertIfNeeded(this, label, verdict)
+    }
+
+    companion object {
+        private const val TAG = "GuardListener"
     }
 }
