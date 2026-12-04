@@ -1,3 +1,5 @@
+[![Just-a-Guard CI/CD](https://github.com/just-a-suite/just-a-guard/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/just-a-suite/just-a-guard/actions/workflows/ci-cd.yml)
+
 # 🛡️ just-a-guard
 
 **Juste un garde-fou local, silencieux et open-source pour protéger tout un chacun contre les arnaques numériques du quotidien.**
