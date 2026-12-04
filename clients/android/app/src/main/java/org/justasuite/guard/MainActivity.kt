@@ -1,15 +1,32 @@
 package org.justasuite.guard
 
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import core.Core
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -17,8 +34,15 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Initialise immédiatement le moteur Go au démarrage
         val guard = GuardManager.getInstance(this)
+        AlertHelper.createNotificationChannel(this)
+
+        // Force Android à reconnecter le service d'écoute après une mise à jour/réinstallation
+        if (isNotificationServiceEnabled(this)) {
+            NotificationListenerService.requestRebind(
+                ComponentName(this, GuardNotificationListener::class.java)
+            )
+        }
 
         setContent {
             MaterialTheme {
@@ -36,6 +60,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun GuardHomeScreen(initialRulesVersion: String) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     var rulesVersion by remember { mutableStateOf(initialRulesVersion) }
@@ -44,9 +69,39 @@ fun GuardHomeScreen(initialRulesVersion: String) {
     var testResult by remember { mutableStateOf("") }
     var isSyncing by remember { mutableStateOf(false) }
 
+    var isListenerEnabled by remember { mutableStateOf(isNotificationServiceEnabled(context)) }
+    var hasPostNotifPermission by remember { mutableStateOf(hasNotificationPermission(context)) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPostNotifPermission = granted
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPostNotifPermission) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isListenerEnabled = isNotificationServiceEnabled(context)
+                hasPostNotifPermission = hasNotificationPermission(context)
+                if (isListenerEnabled) {
+                    NotificationListenerService.requestRebind(
+                        ComponentName(context, GuardNotificationListener::class.java)
+                    )
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -59,9 +114,51 @@ fun GuardHomeScreen(initialRulesVersion: String) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Protection automatique SMS & Notifications",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Text(
+                    text = if (isListenerEnabled) {
+                        "✅ Écoute locale active (zéro donnée envoyée sur Internet)"
+                    } else {
+                        "⚠️ Inactive : autorisez l'accès aux notifications pour analyser vos SMS en direct."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+
+                if (!hasPostNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    OutlinedButton(
+                        onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    ) {
+                        Text("Autoriser l'affichage des alertes")
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }
+                ) {
+                    Text(if (isListenerEnabled) "Gérer l'accès aux notifications" else "Activer la protection automatique")
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(text = "Règles actives : v$rulesVersion", fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Règles actives : v$rulesVersion",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Text(text = statusMessage, style = MaterialTheme.typography.bodyMedium)
 
                 Button(
@@ -90,29 +187,59 @@ fun GuardHomeScreen(initialRulesVersion: String) {
             }
         }
 
-        OutlinedTextField(
-            value = testInput,
-            onValueChange = { testInput = it },
-            label = { Text("Tester un SMS suspect (local)") },
-            modifier = Modifier.fillMaxWidth()
-        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Test manuel hors-ligne",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
 
-        Button(
-            onClick = {
-                val verdict = GuardManager.analyzeMessage(context, "0612345678", testInput)
-                val label = when (verdict.level) {
-                    2L -> "🚨 CRITICAL (DANGER)"
-                    1L -> "⚠️ WARNING (PRUDENCE)"
-                    else -> "✅ SAFE (SÛR)"
+                OutlinedTextField(
+                    value = testInput,
+                    onValueChange = { testInput = it },
+                    label = { Text("Coller un message suspect") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = {
+                        val verdict = GuardManager.analyzeMessage(context, "0612345678", testInput)
+                        val label = when (verdict.level) {
+                            Core.LevelCritical -> "🚨 CRITICAL (DANGER)"
+                            Core.LevelWarning -> "⚠️ WARNING (PRUDENCE)"
+                            else -> "✅ SAFE (SÛR)"
+                        }
+                        testResult = "$label\n${verdict.reasonsJoined}"
+                    }
+                ) {
+                    Text("Analyser le message")
                 }
-                testResult = "$label\n${verdict.reasonsJoined}"
-            }
-        ) {
-            Text("Analyser le message")
-        }
 
-        if (testResult.isNotEmpty()) {
-            Text(text = testResult, style = MaterialTheme.typography.bodyLarge)
+                if (testResult.isNotEmpty()) {
+                    Text(text = testResult, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
     }
+}
+
+private fun isNotificationServiceEnabled(context: Context): Boolean {
+    val expectedComponent = ComponentName(context, GuardNotificationListener::class.java).flattenToString()
+    val enabledListeners = Settings.Secure.getString(
+        context.contentResolver,
+        "enabled_notification_listeners"
+    ) ?: return false
+    return enabledListeners.split(":").any { it.equals(expectedComponent, ignoreCase = true) }
+}
+
+private fun hasNotificationPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
 }
