@@ -64,9 +64,9 @@ func (g *Guard) AnalyzeIncomingMessage(sender, body string) *Verdict {
 	staticRes := analyzer.AnalyzeMessage(sender, body)
 	sessionAlert := g.tracker.ObserveIncomingMessage(body)
 
-	finalLevel := ThreatLevel(staticRes.Level)
-	if ThreatLevel(sessionAlert.Level) > finalLevel {
-		finalLevel = ThreatLevel(sessionAlert.Level)
+	finalLevel := int(staticRes.Level)
+	if int(sessionAlert.Level) > finalLevel {
+		finalLevel = int(sessionAlert.Level)
 	}
 
 	var allReasons []string
@@ -84,7 +84,7 @@ func (g *Guard) AnalyzeIncomingMessage(sender, body string) *Verdict {
 func (g *Guard) UpdateCallState(inCall bool, isUnknownContact bool) *Verdict {
 	alert := g.tracker.UpdateCallState(inCall, isUnknownContact)
 	return &Verdict{
-		Level:         ThreatLevel(alert.Level),
+		Level:         int(alert.Level),
 		ReasonsJoined: strings.Join(alert.Reasons, "\n"),
 		RulesVersion:  analyzer.CurrentRulesVersion(),
 	}
@@ -94,7 +94,7 @@ func (g *Guard) UpdateCallState(inCall bool, isUnknownContact bool) *Verdict {
 func (g *Guard) NotifySensitiveContext(targetIdentifier string) *Verdict {
 	alert := g.tracker.NotifySensitiveContext(targetIdentifier)
 	return &Verdict{
-		Level:         ThreatLevel(alert.Level),
+		Level:         int(alert.Level),
 		ReasonsJoined: strings.Join(alert.Reasons, "\n"),
 		RulesVersion:  analyzer.CurrentRulesVersion(),
 	}

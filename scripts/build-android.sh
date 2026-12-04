@@ -13,7 +13,7 @@ if ! command -v gomobile &> /dev/null; then
 fi
 
 echo "🧪 Validation des tests Go avant export Android..."
-(cd "$CORE_DIR" && go test ./...)
+(cd "$CORE_DIR" && go test -count=1 -v ./...)
 
 mkdir -p "$ANDROID_LIBS_DIR"
 
