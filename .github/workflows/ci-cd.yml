@@ -41,9 +41,11 @@ jobs:
               - '.github/workflows/**'
             core:
               - 'core/**'
+              - 'scripts/**'
             android:
               - 'core/**'
               - 'clients/android/**'
+              - 'scripts/**'
             scripts:
               - 'scripts/**'
 
