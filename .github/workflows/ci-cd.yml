@@ -6,12 +6,62 @@ on:
   pull_request:
     branches: [ dev, main ]
 
+permissions:
+  contents: read
+  pull-requests: read
+
 env:
   GO_VERSION: '1.26'
 
 jobs:
-  # 1. CI : Validation du Core en pur Go (strictement sans CGO)
+  # 0. Détection des fichiers modifiés pour ignorer la doc
+  check-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      core: ${{ steps.filter.outputs.core }}
+      android: ${{ steps.filter.outputs.android }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+    steps:
+      - name: Filtrer les fichiers modifiés
+        uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            code:
+              - 'core/**'
+              - 'clients/**'
+              - 'scripts/**'
+              - '.github/workflows/**'
+            core:
+              - 'core/**'
+              # Décommentez si vos scripts impactent le build CLI :
+              - 'scripts/**'
+            android:
+              - 'core/**'
+              - 'clients/android/**'
+              # Décommentez si vos scripts impactent le build Android :
+              - 'scripts/**'
+            scripts:
+              - 'scripts/**'
+
+  # 1a. CI : Analyse statique des scripts shell (PR + Push si scripts/ a changé)
+  lint-scripts:
+    needs: check-changes
+    if: ${{ needs.check-changes.outputs.scripts == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      - name: Exécuter ShellCheck sur scripts/
+        run: |
+          find ./scripts -type f -name "*.sh" -exec shellcheck {} +
+
+  # 1b. CI : Validation du Core en pur Go (PR + Push si code/scripts modifiés)
   test-core:
+    needs: check-changes
+    if: ${{ needs.check-changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -36,9 +86,10 @@ jobs:
       - name: Exécuter les tests unitaires
         run: go test -v ./...
 
-  # 2. CD : Compilation croisée de la CLI (Pur Go, zéro CGO)
+  # 2. CD : Compilation croisée de la CLI (UNIQUEMENT après merge sur dev/main si core a changé)
   build-cli:
-    needs: test-core
+    needs: [check-changes, test-core]
+    if: ${{ github.event_name == 'push' && needs.check-changes.outputs.core == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -70,9 +121,10 @@ jobs:
           name: cli-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
 
-  # 3. CD : Génération de justaguard.aar + Build APK Android (Kotlin/Compose)
+  # 3. CD : Génération de justaguard.aar + Build APK Android (UNIQUEMENT après merge si core ou android a changé)
   build-android:
-    needs: test-core
+    needs: [check-changes, test-core]
+    if: ${{ github.event_name == 'push' && needs.check-changes.outputs.android == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -156,3 +208,21 @@ jobs:
   #       with:
   #         name: desktop-gio-${{ runner.os }}
   #         path: dist/desktop/
+
+  # 5. Statut unique pour débloquer les branches protégées dev et main
+  ci-status:
+    needs: [check-changes, lint-scripts, test-core, build-cli, build-android]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier le statut global
+        run: |
+          if [[ "${{ needs.check-changes.result }}" == "failure" || \
+                "${{ needs.lint-scripts.result }}" == "failure" || \
+                "${{ needs.test-core.result }}" == "failure" || \
+                "${{ needs.build-cli.result }}" == "failure" || \
+                "${{ needs.build-android.result }}" == "failure" ]]; then
+            echo "Échec détecté dans la pipeline."
+            exit 1
+          fi
+          echo "Pipeline validée avec succès."
