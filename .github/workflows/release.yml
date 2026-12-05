@@ -45,7 +45,7 @@ jobs:
           name: release-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
 
-  # 2. Compilation de la librairie AAR et de l'APK Android
+  # 2. Compilation de la librairie AAR, de l'APK et de l'AAB Android signés
   build-android:
     runs-on: ubuntu-latest
     steps:
@@ -77,11 +77,26 @@ jobs:
           mkdir -p ../clients/android/app/libs
           gomobile bind -target=android -androidapi 24 -ldflags="-s -w" -o ../clients/android/app/libs/justaguard.aar .
 
-      - name: Compiler l'application Android
-        working-directory: ./clients/android
+      - name: Décoder le Keystore Android
         run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Compiler l'application Android signée (APK + AAB Release)
+        working-directory: ./clients/android
+        env:
+          APP_VERSION_NAME: ${{ github.ref_name }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export APP_VERSION_NAME="${APP_VERSION_NAME#v}"
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease bundleRelease
+
+      - name: Nettoyer le Keystore temporaire
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Archiver temporairement pour la Release
         uses: actions/upload-artifact@v7
@@ -89,7 +104,8 @@ jobs:
           name: release-android
           path: |
             clients/android/app/libs/justaguard.aar
-            clients/android/app/build/outputs/apk/debug/*.apk
+            clients/android/app/build/outputs/apk/release/*.apk
+            clients/android/app/build/outputs/bundle/release/*.aab
 
   # 3. Création de la Release GitHub en mode brouillon (Draft)
   publish-release:
@@ -102,9 +118,14 @@ jobs:
           path: artifacts/
           merge-multiple: true
 
+      - name: Générer les sommes de contrôle SHA256
+        working-directory: artifacts
+        run: |
+          sha256sum * > checksums.txt
+
       - name: Créer le brouillon de Release GitHub
         uses: softprops/action-gh-release@v2
         with:
-          draft: true # Crée la release en brouillon (non visible publiquement)
+          draft: true
           generate_release_notes: true
           files: artifacts/*
