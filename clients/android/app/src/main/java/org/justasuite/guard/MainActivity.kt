@@ -37,7 +37,6 @@ class MainActivity : ComponentActivity() {
         val guard = GuardManager.getInstance(this)
         AlertHelper.createNotificationChannel(this)
 
-        // Force Android à reconnecter le service d'écoute après une mise à jour/réinstallation
         if (isNotificationServiceEnabled(this)) {
             NotificationListenerService.requestRebind(
                 ComponentName(this, GuardNotificationListener::class.java)
@@ -71,11 +70,19 @@ fun GuardHomeScreen(initialRulesVersion: String) {
 
     var isListenerEnabled by remember { mutableStateOf(isNotificationServiceEnabled(context)) }
     var hasPostNotifPermission by remember { mutableStateOf(hasNotificationPermission(context)) }
+    var hasPhonePermission by remember { mutableStateOf(hasPhoneStatePermission(context)) }
+    var hasUsageAccess by remember { mutableStateOf(BankAppMonitor.hasUsageStatsPermission(context)) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasPostNotifPermission = granted
+    }
+
+    val phonePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPhonePermission = granted
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -87,6 +94,9 @@ fun GuardHomeScreen(initialRulesVersion: String) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 isListenerEnabled = isNotificationServiceEnabled(context)
                 hasPostNotifPermission = hasNotificationPermission(context)
+                hasPhonePermission = hasPhoneStatePermission(context)
+                hasUsageAccess = BankAppMonitor.hasUsageStatsPermission(context)
+
                 if (isListenerEnabled) {
                     NotificationListenerService.requestRebind(
                         ComponentName(context, GuardNotificationListener::class.java)
@@ -111,13 +121,14 @@ fun GuardHomeScreen(initialRulesVersion: String) {
             fontWeight = FontWeight.Bold
         )
 
+        // Carte 1 : Protection SMS & Notifications
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Protection automatique SMS & Notifications",
+                    text = "Protection SMS & Notifications",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -144,11 +155,58 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
                 ) {
-                    Text(if (isListenerEnabled) "Gérer l'accès aux notifications" else "Activer la protection automatique")
+                    Text(if (isListenerEnabled) "Gérer l'accès aux notifications" else "Activer la protection SMS")
                 }
             }
         }
 
+        // Carte 2 : Protection Faux Conseiller Bancaire (Appels + Apps)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Protection Faux Conseiller Bancaire",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                val isCallGuardReady = hasPhonePermission && hasUsageAccess
+                Text(
+                    text = if (isCallGuardReady) {
+                        "✅ Détection active : alerte si une app bancaire s'ouvre pendant un appel."
+                    } else {
+                        "⚠️ Inactive : protège contre l'ouverture d'une app bancaire sous la pression d'un appel."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+
+                if (!hasPhonePermission) {
+                    OutlinedButton(
+                        onClick = { phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE) }
+                    ) {
+                        Text("1. Autoriser la détection d'appel")
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
+                ) {
+                    Text(
+                        if (hasUsageAccess) {
+                            "Gérer l'accès aux données d'utilisation"
+                        } else {
+                            "2. Autoriser la détection d'app bancaire"
+                        }
+                    )
+                }
+            }
+        }
+
+        // Carte 3 : Base de définitions et mise à jour
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -187,6 +245,7 @@ fun GuardHomeScreen(initialRulesVersion: String) {
             }
         }
 
+        // Carte 4 : Test manuel hors-ligne
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -197,14 +256,12 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-
                 OutlinedTextField(
                     value = testInput,
                     onValueChange = { testInput = it },
                     label = { Text("Coller un message suspect") },
                     modifier = Modifier.fillMaxWidth()
                 )
-
                 Button(
                     onClick = {
                         val verdict = GuardManager.analyzeMessage(context, "0612345678", testInput)
@@ -218,7 +275,6 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                 ) {
                     Text("Analyser le message")
                 }
-
                 if (testResult.isNotEmpty()) {
                     Text(text = testResult, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -226,7 +282,6 @@ fun GuardHomeScreen(initialRulesVersion: String) {
         }
     }
 }
-
 private fun isNotificationServiceEnabled(context: Context): Boolean {
     val expectedComponent = ComponentName(context, GuardNotificationListener::class.java).flattenToString()
     val enabledListeners = Settings.Secure.getString(
@@ -235,11 +290,16 @@ private fun isNotificationServiceEnabled(context: Context): Boolean {
     ) ?: return false
     return enabledListeners.split(":").any { it.equals(expectedComponent, ignoreCase = true) }
 }
-
 private fun hasNotificationPermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
     return ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+}
+private fun hasPhoneStatePermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_PHONE_STATE
     ) == PackageManager.PERMISSION_GRANTED
 }
