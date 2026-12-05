@@ -15,6 +15,7 @@ env:
 
 jobs:
   # 0. Détection des fichiers modifiés pour ignorer la doc
+  # 0. Détection des fichiers modifiés pour ignorer la doc
   check-changes:
     runs-on: ubuntu-latest
     outputs:
@@ -23,6 +24,11 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
       scripts: ${{ steps.filter.outputs.scripts }}
     steps:
+      - name: Récupérer l'historique Git
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - name: Filtrer les fichiers modifiés
         uses: dorny/paths-filter@v4
         id: filter
@@ -35,12 +41,10 @@ jobs:
               - '.github/workflows/**'
             core:
               - 'core/**'
-              # Décommentez si vos scripts impactent le build CLI :
               - 'scripts/**'
             android:
               - 'core/**'
               - 'clients/android/**'
-              # Décommentez si vos scripts impactent le build Android :
               - 'scripts/**'
             scripts:
               - 'scripts/**'
@@ -89,7 +93,7 @@ jobs:
   # 2. CD : Compilation croisée de la CLI (UNIQUEMENT après merge sur dev/main si core a changé)
   build-cli:
     needs: [check-changes, test-core]
-    if: ${{ github.event_name == 'push' && needs.check-changes.outputs.core == 'true' }}
+    if: ${{ needs.check-changes.outputs.core == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -115,7 +119,8 @@ jobs:
           if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
           go build -ldflags="-s -w" -o ../dist/just-a-guard-cli-${GOOS}-${GOARCH}${EXT} ./cmd/cli
 
-      - name: Archiver le binaire CLI
+      - name: Archiver le binaire CLI (uniquement après merge)
+        if: ${{ github.event_name == 'push' }}
         uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.os }}-${{ matrix.arch }}
