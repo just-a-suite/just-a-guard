@@ -1,0 +1,19 @@
+# Fichiers générés par Gradle et Android Studio
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Artefacts compilés depuis le moteur Go (générés via scripts/build-android.sh)
+/app/libs/*.aar
+/app/libs/*.jar
+
+# Clés de signature locales (ne jamais versionner un keystore de production)
+*.jks
+*.keystore
