@@ -1,0 +1,110 @@
+name: Release Just-a-Guard
+
+on:
+  push:
+    tags:
+      - 'v*' # Se déclenche uniquement lorsqu'un tag v1.0.0, v1.2.3, etc. est poussé
+
+permissions:
+  contents: write # Indispensable pour créer la Release et uploader les fichiers
+
+env:
+  GO_VERSION: '1.26'
+
+jobs:
+  # 1. Compilation des 6 binaires CLI
+  build-cli:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./core
+    strategy:
+      matrix:
+        os: [linux, windows, darwin]
+        arch: [amd64, arm64]
+    env:
+      CGO_ENABLED: 0
+      GOOS: ${{ matrix.os }}
+      GOARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+
+      - name: Compiler le binaire CLI
+        run: |
+          EXT=""
+          if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+          go build -ldflags="-s -w" -o ../dist/just-a-guard-cli-${GOOS}-${GOARCH}${EXT} ./cmd/cli
+
+      - name: Archiver temporairement pour la Release
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/
+
+  # 2. Compilation de la librairie AAR et de l'APK Android
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+
+      - name: Configurer Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configurer le NDK Android
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26d
+
+      - name: Générer justaguard.aar
+        working-directory: ./core
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          mkdir -p ../clients/android/app/libs
+          gomobile bind -target=android -androidapi 24 -ldflags="-s -w" -o ../clients/android/app/libs/justaguard.aar .
+
+      - name: Compiler l'application Android
+        working-directory: ./clients/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Archiver temporairement pour la Release
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          path: |
+            clients/android/app/libs/justaguard.aar
+            clients/android/app/build/outputs/apk/debug/*.apk
+
+  # 3. Création de la Release GitHub en mode brouillon (Draft)
+  publish-release:
+    needs: [build-cli, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer tous les fichiers compilés
+        uses: actions/download-artifact@v5
+        with:
+          path: artifacts/
+          merge-multiple: true
+
+      - name: Créer le brouillon de Release GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true # Crée la release en brouillon (non visible publiquement)
+          generate_release_notes: true
+          files: artifacts/*
