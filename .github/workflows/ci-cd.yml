@@ -89,7 +89,7 @@ jobs:
   # 2. CD : Compilation croisée de la CLI (UNIQUEMENT après merge sur dev/main si core a changé)
   build-cli:
     needs: [check-changes, test-core]
-    if: ${{ github.event_name == 'push' && needs.check-changes.outputs.core == 'true' }}
+    if: ${{ needs.check-changes.outputs.core == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -115,7 +115,8 @@ jobs:
           if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
           go build -ldflags="-s -w" -o ../dist/just-a-guard-cli-${GOOS}-${GOARCH}${EXT} ./cmd/cli
 
-      - name: Archiver le binaire CLI
+      - name: Archiver le binaire CLI (uniquement après merge)
+        if: ${{ github.event_name == 'push' }}
         uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.os }}-${{ matrix.arch }}
