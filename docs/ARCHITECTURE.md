@@ -10,7 +10,6 @@ Ce document décrit l'architecture logicielle de `just-a-guard`, conçue autour 
 
 ```text
 +-----------------------------------------------------------------------+
-
 |                    CLIENTS NATIFS (`clients/`)                        |
 |                                                                       |
 |  +-------------------------------+  +------------------------------+  |
@@ -20,13 +19,11 @@ Ce document décrit l'architecture logicielle de `just-a-guard`, conçue autour 
 |  | - UsageStats / App active     |  | - Tray icon & alertes OS     |  +
 |  +---------------+---------------+  +-------------+----------------+  |
 +------------------|--------------------------------|-------------------+
-
                    | FFI via gomobile (.aar)        | Import Go direct
                    +----------------+---------------+
                                     | (Événements entrants)
                                     v
 +-----------------------------------------------------------------------+
-
 |                   CŒUR D'ANALYSE (`core/` - Go)                       |
 |                                                                       |
 |  [ guard.go & types.go : Façade publique agnostique de l'OS ]         |
@@ -35,7 +32,7 @@ Ce document décrit l'architecture logicielle de `just-a-guard`, conçue autour 
 |          v                                v               |           |
 |  +-----------------------------+  +------------------------------+    |
 |  |     internal/analyzer       |  |      internal/session        |    |
-|  |  (100 % RAM / ZÉRO RÉSEAU)  |  |  (100 % RAM / ZÉRO RÉSEAU)  |    |
+|  |  (100 % RAM / ZÉRO RÉSEAU)  |  |  (100 % RAM / ZÉRO RÉSEAU)   |    |
 |  | - Extraction d'URLs/domaines|  | - Machine à états temp.      |    |
 |  | - Homoglyphes / @ / IP      |  | - Corrélation Comm + Banque  |    |
 |  | - Marques texte & domaines  |  | - Détection rafale OTP       |    |
@@ -54,7 +51,7 @@ Ce document décrit l'architecture logicielle de `just-a-guard`, conçue autour 
 |  +---+----------+-----------+     +-----------------------+--------+  |
 |  |       core/rules         |     |       internal/updater         |  |
 |  |  - default_rules.json    |<----+    (Seul module avec net/http) |  |
-|  |  - ParseUnified()        |     | - Sync anonyme multi-feeds    |  |
+|  |  - ParseUnified()        |     | - Sync anonyme multi-feeds     |  |
 |  +--------------------------+     | - Filtrage safe_root_domains   |  |
 |                                   | - Cache disque atomique        |  |
 |                                   +--------------------------------+  |
