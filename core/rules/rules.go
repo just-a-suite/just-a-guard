@@ -5,10 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode"
 )
 
 //go:embed default_rules.json
 var defaultJSON []byte
+
+var accentReplacer = strings.NewReplacer(
+	"é", "e", "è", "e", "ê", "e", "ë", "e",
+	"à", "a", "â", "a", "ä", "a",
+	"î", "i", "ï", "i",
+	"ô", "o", "ö", "o",
+	"ù", "u", "û", "u", "ü", "u",
+	"ç", "c", "œ", "oe", "æ", "ae",
+	"’", "'",
+)
 
 // DefaultJSON retourne le contenu brut du fichier de règles par défaut embarqué.
 func DefaultJSON() []byte {
@@ -28,6 +39,7 @@ type AnalyzerSpec struct {
 	ProtectedBrands      map[string][]string `json:"protected_brands"`
 	UrgencyKeywords      []string            `json:"urgency_keywords"`
 	KnownPhishingDomains []string            `json:"known_phishing_domains"`
+	SafeRootDomains      []string            `json:"safe_root_domains"`
 }
 
 type SessionSpec struct {
@@ -39,7 +51,7 @@ type SessionSpec struct {
 	OTPKeywords             []string `json:"otp_keywords"`
 }
 
-// ParseUnified désérialise et valide le fichier de règles principal (et fusionne optionnellement les surcharges utilisateur).
+// ParseUnified désérialise, valide et normalise le fichier de règles principal (avec surcharges utilisateur optionnelles).
 func ParseUnified(mainJSON []byte, userOverrideJSON []byte) (UnifiedRules, error) {
 	var main UnifiedRules
 	if err := json.Unmarshal(mainJSON, &main); err != nil {
@@ -59,15 +71,16 @@ func ParseUnified(mainJSON []byte, userOverrideJSON []byte) (UnifiedRules, error
 		mergeUserOverrides(&main, user)
 	}
 
+	normalizeRules(&main)
 	return main, nil
 }
 
 func mergeUserOverrides(base *UnifiedRules, user UnifiedRules) {
-	// Fusion Analyzer
 	base.Analyzer.Shorteners = append(base.Analyzer.Shorteners, user.Analyzer.Shorteners...)
 	base.Analyzer.RiskyTLDs = append(base.Analyzer.RiskyTLDs, user.Analyzer.RiskyTLDs...)
 	base.Analyzer.UrgencyKeywords = append(base.Analyzer.UrgencyKeywords, user.Analyzer.UrgencyKeywords...)
 	base.Analyzer.KnownPhishingDomains = append(base.Analyzer.KnownPhishingDomains, user.Analyzer.KnownPhishingDomains...)
+	base.Analyzer.SafeRootDomains = append(base.Analyzer.SafeRootDomains, user.Analyzer.SafeRootDomains...)
 
 	if base.Analyzer.ProtectedBrands == nil && len(user.Analyzer.ProtectedBrands) > 0 {
 		base.Analyzer.ProtectedBrands = make(map[string][]string)
@@ -76,7 +89,6 @@ func mergeUserOverrides(base *UnifiedRules, user UnifiedRules) {
 		base.Analyzer.ProtectedBrands[brand] = append(base.Analyzer.ProtectedBrands[brand], domains...)
 	}
 
-	// Fusion Session
 	if user.Session.PostCallCooldownSeconds > 0 {
 		base.Session.PostCallCooldownSeconds = user.Session.PostCallCooldownSeconds
 	}
@@ -91,16 +103,101 @@ func mergeUserOverrides(base *UnifiedRules, user UnifiedRules) {
 	base.Session.OTPKeywords = append(base.Session.OTPKeywords, user.Session.OTPKeywords...)
 }
 
-// NormalizeText passe en minuscules et retire les accents français pour des comparaisons homogènes.
+func normalizeRules(r *UnifiedRules) {
+	r.Analyzer.Shorteners = cleanSlice(r.Analyzer.Shorteners, CleanDomain)
+	r.Analyzer.KnownPhishingDomains = cleanSlice(r.Analyzer.KnownPhishingDomains, CleanDomain)
+	r.Analyzer.SafeRootDomains = cleanSlice(r.Analyzer.SafeRootDomains, CleanDomain)
+	r.Analyzer.RiskyTLDs = cleanSlice(r.Analyzer.RiskyTLDs, cleanTLD)
+	r.Analyzer.UrgencyKeywords = cleanSlice(r.Analyzer.UrgencyKeywords, NormalizeText)
+
+	normalizedBrands := make(map[string][]string, len(r.Analyzer.ProtectedBrands))
+	for brand, domains := range r.Analyzer.ProtectedBrands {
+		nb := NormalizeText(brand)
+		if nb == "" {
+			continue
+		}
+		normalizedBrands[nb] = cleanSlice(append(normalizedBrands[nb], domains...), CleanDomain)
+	}
+	r.Analyzer.ProtectedBrands = normalizedBrands
+
+	r.Session.SensitivePackages = cleanSlice(r.Session.SensitivePackages, func(s string) string {
+		return strings.ToLower(strings.TrimSpace(s))
+	})
+	r.Session.SensitiveDomains = cleanSlice(r.Session.SensitiveDomains, CleanDomain)
+	r.Session.OTPKeywords = cleanSlice(r.Session.OTPKeywords, NormalizeText)
+}
+
+func cleanSlice(items []string, transform func(string) string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		v := transform(item)
+		if v == "" {
+			continue
+		}
+		if _, exists := seen[v]; !exists {
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// CleanDomain normalise un nom de domaine ou une URL en extrayant uniquement l'hôte en minuscules sans "www.".
+func CleanDomain(d string) string {
+	d = strings.ToLower(strings.TrimSpace(d))
+	d = strings.TrimPrefix(d, "https://")
+	d = strings.TrimPrefix(d, "http://")
+	d = strings.TrimPrefix(d, "www.")
+	if idx := strings.IndexByte(d, '/'); idx != -1 {
+		d = d[:idx]
+	}
+	if idx := strings.IndexByte(d, ':'); idx != -1 {
+		d = d[:idx]
+	}
+	return strings.TrimSuffix(d, ".")
+}
+
+func cleanTLD(tld string) string {
+	tld = strings.ToLower(strings.TrimSpace(tld))
+	if tld == "" {
+		return ""
+	}
+	if !strings.HasPrefix(tld, ".") {
+		tld = "." + tld
+	}
+	return tld
+}
+
+// NormalizeText passe en minuscules, nettoie les espaces et retire les accents français.
 func NormalizeText(s string) string {
-	s = strings.ToLower(s)
-	replacer := strings.NewReplacer(
-		"é", "e", "è", "e", "ê", "e", "ë", "e",
-		"à", "a", "â", "a", "ä", "a",
-		"î", "i", "ï", "i",
-		"ô", "o", "ö", "o",
-		"ù", "u", "û", "u", "ü", "u",
-		"ç", "c", "’", "'",
-	)
-	return replacer.Replace(s)
+	s = strings.ToLower(strings.TrimSpace(s))
+	return accentReplacer.Replace(s)
+}
+
+// ContainsWord vérifie si term apparaît en tant que mot ou expression entière dans text.
+func ContainsWord(text, term string) bool {
+	if term == "" || len(term) > len(text) {
+		return false
+	}
+	offset := 0
+	for {
+		idx := strings.Index(text[offset:], term)
+		if idx == -1 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(term)
+
+		leftOK := start == 0 || !isWordChar(rune(text[start-1]))
+		rightOK := end == len(text) || !isWordChar(rune(text[end]))
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func isWordChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,14 @@ func init() {
 	if err := ResetDefaultRules(); err != nil {
 		panic("just-a-guard: impossible de charger les règles session : " + err.Error())
 	}
+}
+
+func CurrentRulesVersion() string {
+	r := activeSessionRules.Load()
+	if r == nil {
+		return "unknown"
+	}
+	return r.version
 }
 
 func ResetDefaultRules() error {
@@ -73,13 +82,13 @@ func ApplySpec(version string, spec rules.SessionSpec) {
 	}
 
 	for _, dom := range spec.SensitiveDomains {
-		if clean := strings.ToLower(strings.TrimSpace(dom)); clean != "" {
+		if clean := rules.CleanDomain(dom); clean != "" && !slices.Contains(c.sensitiveDomains, clean) {
 			c.sensitiveDomains = append(c.sensitiveDomains, clean)
 		}
 	}
 
 	for _, kw := range spec.OTPKeywords {
-		if clean := rules.NormalizeText(strings.TrimSpace(kw)); clean != "" {
+		if clean := rules.NormalizeText(kw); clean != "" && !slices.Contains(c.otpKeywords, clean) {
 			c.otpKeywords = append(c.otpKeywords, clean)
 		}
 	}

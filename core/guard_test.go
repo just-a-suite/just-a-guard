@@ -93,8 +93,56 @@ func TestGuardSyncWithMockServer(t *testing.T) {
 	}
 }
 
+func TestGuardSaveUserRulesWithoutUpdater(t *testing.T) {
+	defer func() {
+		_ = analyzer.ResetDefaultRules()
+		_ = session.ResetDefaultRules()
+	}()
+
+	// Initialisation en mémoire pure (sans dossier disque)
+	g, err := NewGuard("")
+	if err != nil {
+		t.Fatalf("NewGuard(\"\") a échoué : %v", err)
+	}
+
+	userOverride := `{
+		"analyzer": {
+			"protected_brands": {
+				"neobanque": ["neobanque.fr"]
+			}
+		},
+		"session": {
+			"sensitive_packages": ["fr.neobanque.app"]
+		}
+	}`
+
+	if err := g.SaveUserRules(userOverride); err != nil {
+		t.Fatalf("SaveUserRules a échoué : %v", err)
+	}
+
+	// Les règles de base (ex: ameli) doivent toujours être actives
+	vBase := g.AnalyzeIncomingMessage("0600000000", "Alerte : https://ameli-remboursement.xyz")
+	if vBase.Level != LevelCritical {
+		t.Errorf("Les règles de base ont été écrasées par SaveUserRules, obtenu %v", vBase.Level)
+	}
+
+	// La nouvelle marque utilisateur doit être détectée
+	vUserBrand := g.AnalyzeIncomingMessage("INFO", "Connexion : https://neobanque-alerte.com")
+	if vUserBrand.Level != LevelCritical {
+		t.Errorf("La marque utilisateur n'a pas été appliquée, obtenu %v", vUserBrand.Level)
+	}
+
+	// Le nouveau package sensible de session doit être actif
+	g.UpdateCallState(true, true)
+	vUserPkg := g.NotifySensitiveContext("fr.neobanque.app")
+	if vUserPkg.Level != LevelCritical {
+		t.Errorf("Le package sensible utilisateur n'a pas été appliqué à session, obtenu %v", vUserPkg.Level)
+	}
+}
+
 // TestOfflineArchitectureIsolation garantit par analyse statique AST que les packages
-// d'analyse (analyzer, session, rules) n'importent JAMAIS aucun package réseau.
+// d'analyse (analyzer, session, rules) n'importent QUE des packages de calcul pur en mémoire,
+// interdisant tout accès réseau, disque, processus ou dépendance externe.
 func TestOfflineArchitectureIsolation(t *testing.T) {
 	isolatedDirs := []string{
 		filepath.Join("internal", "analyzer"),
@@ -102,12 +150,25 @@ func TestOfflineArchitectureIsolation(t *testing.T) {
 		"rules",
 	}
 
-	forbiddenImports := map[string]bool{
-		"net":        true,
-		"net/http":   true,
-		"net/rpc":    true,
-		"net/smtp":   true,
-		"crypto/tls": true,
+	// Liste blanche stricte : uniquement la stdlib pure (sans I/O, sans réseau, sans exec) et core/rules
+	allowedImports := map[string]bool{
+		"bytes":                   true,
+		"embed":                   true,
+		"encoding/json":           true,
+		"errors":                  true,
+		"fmt":                     true,
+		"net/url":                 true, // Parsing syntaxique d'URL uniquement (aucune socket)
+		"regexp":                  true,
+		"slices":                  true,
+		"sort":                    true,
+		"strconv":                 true,
+		"strings":                 true,
+		"sync":                    true,
+		"sync/atomic":             true,
+		"time":                    true,
+		"unicode":                 true,
+		"unicode/utf8":            true,
+		"just-a-guard/core/rules": true,
 	}
 
 	fset := token.NewFileSet()
@@ -119,11 +180,12 @@ func TestOfflineArchitectureIsolation(t *testing.T) {
 		}
 
 		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 				continue
 			}
 
-			filePath := filepath.Join(dir, entry.Name())
+			filePath := filepath.Join(dir, name)
 			node, err := parser.ParseFile(fset, filePath, nil, parser.ImportsOnly)
 			if err != nil {
 				t.Fatalf("Erreur parsing AST sur %s : %v", filePath, err)
@@ -131,8 +193,8 @@ func TestOfflineArchitectureIsolation(t *testing.T) {
 
 			for _, imp := range node.Imports {
 				importPath := strings.Trim(imp.Path.Value, `"`)
-				if forbiddenImports[importPath] {
-					t.Errorf("VIOLATION D'ARCHITECTURE : %s importe le package réseau interdit %q", filePath, importPath)
+				if !allowedImports[importPath] {
+					t.Errorf("VIOLATION D'ARCHITECTURE : %s importe un package non autorisé hors-ligne : %q", filePath, importPath)
 				}
 			}
 		}

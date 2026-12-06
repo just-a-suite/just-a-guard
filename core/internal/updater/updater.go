@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -21,9 +22,9 @@ import (
 )
 
 const (
-	rawGitHubBase       = "https://raw.githubusercontent.com/just-a-suite/just-a-guard"
+	rawGitHubBase       = "https://githubusercontent.com"
 	rulesRelativePath   = "core/rules/default_rules.json"
-	DefaultOpenPhishURL = "https://openphish.com/feed.txt"
+	DefaultOpenPhishURL = "https://openphish.com"
 
 	maxDownloadBytes = 5 * 1024 * 1024
 	rulesFileName    = "cached_rules.json"
@@ -32,15 +33,18 @@ const (
 )
 
 type Config struct {
-	StorageDir   string
-	RulesURL     string
-	PhishFeedURL string
-	HTTPClient   *http.Client
+	StorageDir    string
+	RulesURL      string
+	PhishFeedURL  string   // Rétrocompatibilité : flux principal
+	PhishFeedURLs []string // Optionnel : flux additionnels (ex: URLhaus, listes communautaires FR)
+	HTTPClient    *http.Client
 }
 
 type SyncReport struct {
 	RulesVersion       string
+	RulesUpdated       bool
 	PhishingDomainsCnt int
+	FeedErrors         []string
 	SyncedAt           time.Time
 }
 
@@ -72,7 +76,7 @@ func New(cfg Config) (*Updater, error) {
 	if cfg.RulesURL == "" {
 		cfg.RulesURL = RulesURLForChannel("main")
 	}
-	if cfg.PhishFeedURL == "" {
+	if cfg.PhishFeedURL == "" && len(cfg.PhishFeedURLs) == 0 {
 		cfg.PhishFeedURL = DefaultOpenPhishURL
 	}
 	if cfg.HTTPClient == nil {
@@ -115,7 +119,11 @@ func (u *Updater) LoadCachedRules() error {
 
 	if rulesBytes, err := os.ReadFile(rulesPath); err == nil {
 		if err := applyUnifiedRules(rulesBytes, userBytes); err != nil {
-			return fmt.Errorf("updater: cache de règles corrompu : %w", err)
+			// Si le cache distant est corrompu, on tente un repli sur les règles embarquées
+			if fallbackErr := applyUnifiedRules(rules.DefaultJSON(), userBytes); fallbackErr != nil {
+				return fmt.Errorf("updater: cache de règles corrompu : %w", err)
+			}
+			_ = os.Remove(rulesPath)
 		}
 	} else if len(userBytes) > 0 {
 		if err := applyUnifiedRules(rules.DefaultJSON(), userBytes); err != nil {
@@ -139,6 +147,9 @@ func (u *Updater) Sync(ctx context.Context) (SyncReport, error) {
 	defer u.mu.Unlock()
 
 	var report SyncReport
+	rulesPath := filepath.Join(u.cfg.StorageDir, rulesFileName)
+	userPath := filepath.Join(u.cfg.StorageDir, userRulesFile)
+	phishPath := filepath.Join(u.cfg.StorageDir, phishFileName)
 
 	rulesBytes, err := u.fetchAnonymous(ctx, u.cfg.RulesURL)
 	if err != nil {
@@ -146,7 +157,7 @@ func (u *Updater) Sync(ctx context.Context) (SyncReport, error) {
 	}
 
 	var userBytes []byte
-	if data, err := os.ReadFile(filepath.Join(u.cfg.StorageDir, userRulesFile)); err == nil {
+	if data, err := os.ReadFile(userPath); err == nil {
 		userBytes = data
 	}
 
@@ -154,19 +165,48 @@ func (u *Updater) Sync(ctx context.Context) (SyncReport, error) {
 		return report, fmt.Errorf("règles téléchargées invalides : %w", err)
 	}
 
-	if err := atomicWriteFile(filepath.Join(u.cfg.StorageDir, rulesFileName), rulesBytes); err != nil {
-		return report, fmt.Errorf("échec sauvegarde disque des règles : %w", err)
+	if !fileMatchesContent(rulesPath, rulesBytes) {
+		if err := atomicWriteFile(rulesPath, rulesBytes); err != nil {
+			return report, fmt.Errorf("échec sauvegarde disque des règles : %w", err)
+		}
+		report.RulesUpdated = true
 	}
 
 	report.RulesVersion = analyzer.CurrentRulesVersion()
 
-	if u.cfg.PhishFeedURL != "" {
-		phishBytes, err := u.fetchAnonymous(ctx, u.cfg.PhishFeedURL)
-		if err == nil && len(phishBytes) > 0 {
-			domains := parsePhishingFeed(phishBytes)
+	// Agrégation de tous les feeds de phishing configurés
+	feedURLs := u.collectFeedURLs()
+	if len(feedURLs) > 0 {
+		var combinedRaw bytes.Buffer
+		successCount := 0
+
+		for _, feedURL := range feedURLs {
+			phishBytes, fetchErr := u.fetchAnonymous(ctx, feedURL)
+			if fetchErr != nil {
+				report.FeedErrors = append(report.FeedErrors, fmt.Sprintf("%s: %v", feedURL, fetchErr))
+				continue
+			}
+			if len(phishBytes) > 0 {
+				combinedRaw.Write(phishBytes)
+				combinedRaw.WriteByte('\n')
+				successCount++
+			}
+		}
+
+		if successCount > 0 {
+			domains := parsePhishingFeed(combinedRaw.Bytes())
 			if len(domains) > 0 {
 				analyzer.UpdateKnownPhishingDomains(domains)
-				_ = atomicWriteFile(filepath.Join(u.cfg.StorageDir, phishFileName), phishBytes)
+				normalizedCache := []byte(strings.Join(domains, "\n") + "\n")
+				if !fileMatchesContent(phishPath, normalizedCache) {
+					_ = atomicWriteFile(phishPath, normalizedCache)
+				}
+				report.PhishingDomainsCnt = len(domains)
+			}
+		} else if cachedPhish, err := os.ReadFile(phishPath); err == nil {
+			domains := parsePhishingFeed(cachedPhish)
+			if len(domains) > 0 {
+				analyzer.UpdateKnownPhishingDomains(domains)
 				report.PhishingDomainsCnt = len(domains)
 			}
 		}
@@ -176,15 +216,10 @@ func (u *Updater) Sync(ctx context.Context) (SyncReport, error) {
 	return report, nil
 }
 
-// SaveUserRules enregistre les règles personnalisées de l'utilisateur et les applique immédiatement.
+// SaveUserRules valide, applique et enregistre les règles personnalisées de l'utilisateur.
 func (u *Updater) SaveUserRules(userJSON []byte) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-
-	userPath := filepath.Join(u.cfg.StorageDir, userRulesFile)
-	if err := atomicWriteFile(userPath, userJSON); err != nil {
-		return err
-	}
 
 	baseJSON := rules.DefaultJSON()
 	rulesPath := filepath.Join(u.cfg.StorageDir, rulesFileName)
@@ -192,7 +227,32 @@ func (u *Updater) SaveUserRules(userJSON []byte) error {
 		baseJSON = cachedBytes
 	}
 
-	return applyUnifiedRules(baseJSON, userJSON)
+	// Validation et application AVANT toute écriture sur disque
+	if err := applyUnifiedRules(baseJSON, userJSON); err != nil {
+		return err
+	}
+
+	userPath := filepath.Join(u.cfg.StorageDir, userRulesFile)
+	return atomicWriteFile(userPath, userJSON)
+}
+
+func (u *Updater) collectFeedURLs() []string {
+	seen := make(map[string]bool)
+	var urls []string
+
+	add := func(raw string) {
+		clean := strings.TrimSpace(raw)
+		if clean != "" && !seen[clean] {
+			seen[clean] = true
+			urls = append(urls, clean)
+		}
+	}
+
+	add(u.cfg.PhishFeedURL)
+	for _, f := range u.cfg.PhishFeedURLs {
+		add(f)
+	}
+	return urls
 }
 
 func (u *Updater) fetchAnonymous(ctx context.Context, targetURL string) ([]byte, error) {
@@ -230,6 +290,8 @@ func parsePhishingFeed(data []byte) []string {
 	var domains []string
 
 	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 64*1024), 256*1024)
+
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -245,14 +307,30 @@ func parsePhishingFeed(data []byte) []string {
 			continue
 		}
 
-		host := strings.ToLower(parsed.Hostname())
-		if host != "" && strings.Contains(host, ".") && !seen[host] {
+		host := strings.ToLower(strings.TrimPrefix(parsed.Hostname(), "www."))
+		host = strings.TrimSuffix(host, ".")
+
+		if host == "" || !strings.Contains(host, ".") {
+			continue
+		}
+		if analyzer.IsSafeRootDomain(host) {
+			continue
+		}
+		if !seen[host] {
 			seen[host] = true
 			domains = append(domains, host)
 		}
 	}
 
 	return domains
+}
+
+func fileMatchesContent(path string, newContent []byte) bool {
+	existing, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return sha256.Sum256(existing) == sha256.Sum256(newContent)
 }
 
 func atomicWriteFile(destPath string, data []byte) error {

@@ -92,10 +92,32 @@ func TestSessionTrackerScenarios(t *testing.T) {
 			t.Errorf("Attendu LevelWarning sur rafale OTP, obtenu %v", a2.Level)
 		}
 	})
+
+	t.Run("Absence de faux positif sur domaines courts et mots proches OTP", func(t *testing.T) {
+		tr := NewTracker()
+		tr.UpdateCallState(true, true)
+
+		// "trafic.fr" ne doit pas matcher le domaine bancaire court "cic.fr"
+		if alert := tr.NotifySensitiveContext("trafic.fr"); alert.Level != LevelSafe {
+			t.Errorf("Faux positif sur trafic.fr (vs cic.fr), obtenu %v", alert.Level)
+		}
+
+		// Titre de fenêtre Desktop légitime contenant un vrai domaine bancaire
+		if alert := tr.NotifySensitiveContext("Espace Client — particuliers.sg.fr - Mozilla Firefox"); alert.Level != LevelCritical {
+			t.Errorf("Attendu LevelCritical sur titre de fenêtre Desktop contenant particuliers.sg.fr, obtenu %v", alert.Level)
+		}
+
+		// "laptop" ne doit pas matcher le mot-clé "otp"
+		if alert := tr.ObserveIncomingMessage("Ton nouveau laptop est prêt."); alert.Level != LevelSafe {
+			t.Errorf("Faux positif sur 'laptop' (vs 'otp'), obtenu %v", alert.Level)
+		}
+	})
 }
 
 func TestSessionDynamicReload(t *testing.T) {
-	defer ResetDefaultRules()
+	defer func() {
+		_ = ResetDefaultRules()
+	}()
 
 	customJSON := []byte(`{
 		"version": "2026.12.88",
@@ -111,6 +133,10 @@ func TestSessionDynamicReload(t *testing.T) {
 
 	if err := ReloadRulesFromJSON(customJSON, nil); err != nil {
 		t.Fatalf("ReloadRulesFromJSON a échoué : %v", err)
+	}
+
+	if CurrentRulesVersion() != "2026.12.88" {
+		t.Errorf("Version attendue 2026.12.88, obtenue %s", CurrentRulesVersion())
 	}
 
 	tr := NewTracker()
