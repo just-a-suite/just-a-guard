@@ -34,13 +34,19 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        GuardLogger.i("Main", "Démarrage de MainActivity (logs actifs=${GuardLogger.isEnabled})")
+
         val guard = GuardManager.getInstance(this)
         AlertHelper.createNotificationChannel(this)
+        CallStateTracker.register(this)
 
         if (isNotificationServiceEnabled(this)) {
+            GuardLogger.d("Main", "Service de notifications autorisé -> demande de rebind")
             NotificationListenerService.requestRebind(
                 ComponentName(this, GuardNotificationListener::class.java)
             )
+        } else {
+            GuardLogger.w("Main", "Service de notifications non encore autorisé par l'utilisateur")
         }
 
         setContent {
@@ -70,6 +76,7 @@ fun GuardHomeScreen(initialRulesVersion: String) {
 
     var isListenerEnabled by remember { mutableStateOf(isNotificationServiceEnabled(context)) }
     var hasPostNotifPermission by remember { mutableStateOf(hasNotificationPermission(context)) }
+    var hasSmsPermission by remember { mutableStateOf(hasSmsReceivePermission(context)) }
     var hasPhonePermission by remember { mutableStateOf(hasPhoneStatePermission(context)) }
     var hasUsageAccess by remember { mutableStateOf(BankAppMonitor.hasUsageStatsPermission(context)) }
 
@@ -77,12 +84,24 @@ fun GuardHomeScreen(initialRulesVersion: String) {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasPostNotifPermission = granted
+        GuardLogger.i("Main", "Permission POST_NOTIFICATIONS : granted=$granted")
+    }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasSmsPermission = granted
+        GuardLogger.i("Main", "Permission RECEIVE_SMS : granted=$granted")
     }
 
     val phonePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasPhonePermission = granted
+        GuardLogger.i("Main", "Permission READ_PHONE_STATE : granted=$granted")
+        if (granted) {
+            CallStateTracker.register(context)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -94,8 +113,18 @@ fun GuardHomeScreen(initialRulesVersion: String) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 isListenerEnabled = isNotificationServiceEnabled(context)
                 hasPostNotifPermission = hasNotificationPermission(context)
+                hasSmsPermission = hasSmsReceivePermission(context)
                 hasPhonePermission = hasPhoneStatePermission(context)
                 hasUsageAccess = BankAppMonitor.hasUsageStatsPermission(context)
+
+                GuardLogger.d(
+                    "Main",
+                    "ON_RESUME -> sms=$hasSmsPermission, notifListener=$isListenerEnabled, postNotif=$hasPostNotifPermission, phone=$hasPhonePermission, usageStats=$hasUsageAccess"
+                )
+
+                if (hasPhonePermission) {
+                    CallStateTracker.register(context)
+                }
 
                 if (isListenerEnabled) {
                     NotificationListenerService.requestRebind(
@@ -133,11 +162,13 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                     fontWeight = FontWeight.SemiBold
                 )
 
+                val isSmsAndNotifReady = hasSmsPermission && isListenerEnabled
                 Text(
-                    text = if (isListenerEnabled) {
-                        "✅ Écoute locale active (zéro donnée envoyée sur Internet)"
-                    } else {
-                        "⚠️ Inactive : autorisez l'accès aux notifications pour analyser vos SMS en direct."
+                    text = when {
+                        isSmsAndNotifReady -> "✅ Analyse SMS directe et écoute des notifications actives (100 % local)"
+                        hasSmsPermission -> "✅ Analyse directe des SMS active (notifications tierces en option)"
+                        isListenerEnabled -> "⚠️ Notifications actives, mais autorisez la lecture directe des SMS pour Android 15+"
+                        else -> "⚠️ Inactive : autorisez la lecture des SMS et l'accès aux notifications."
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -150,12 +181,20 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                     }
                 }
 
+                if (!hasSmsPermission) {
+                    Button(
+                        onClick = { smsPermissionLauncher.launch(Manifest.permission.RECEIVE_SMS) }
+                    ) {
+                        Text("1. Autoriser la lecture directe des SMS")
+                    }
+                }
+
                 Button(
                     onClick = {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
                 ) {
-                    Text(if (isListenerEnabled) "Gérer l'accès aux notifications" else "Activer la protection SMS")
+                    Text(if (isListenerEnabled) "Gérer l'accès aux notifications" else "2. Activer l'écoute des notifications")
                 }
             }
         }
@@ -218,12 +257,12 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(text = statusMessage, style = MaterialTheme.typography.bodyMedium)
-
                 Button(
                     enabled = !isSyncing,
                     onClick = {
                         isSyncing = true
                         statusMessage = "Synchronisation en cours..."
+                        GuardLogger.i("Main", "Démarrage synchronisation des règles...")
                         scope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
@@ -233,8 +272,10 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                             result.onSuccess { newVersion ->
                                 rulesVersion = newVersion
                                 statusMessage = "✅ Définitions à jour (v$newVersion)"
+                                GuardLogger.i("Main", "Synchronisation réussie -> v$newVersion")
                             }.onFailure { err ->
                                 statusMessage = "❌ Échec : ${err.message}"
+                                GuardLogger.e("Main", "Échec synchronisation", err)
                             }
                             isSyncing = false
                         }
@@ -271,6 +312,7 @@ fun GuardHomeScreen(initialRulesVersion: String) {
                             else -> "✅ SAFE (SÛR)"
                         }
                         testResult = "$label\n${verdict.reasonsJoined}"
+                        GuardLogger.d("Main", "Test manuel -> level=${verdict.level}")
                     }
                 ) {
                     Text("Analyser le message")
@@ -297,6 +339,14 @@ private fun hasNotificationPermission(context: Context): Boolean {
         Manifest.permission.POST_NOTIFICATIONS
     ) == PackageManager.PERMISSION_GRANTED
 }
+
+private fun hasSmsReceivePermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECEIVE_SMS
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
 private fun hasPhoneStatePermission(context: Context): Boolean {
     return ContextCompat.checkSelfPermission(
         context,
