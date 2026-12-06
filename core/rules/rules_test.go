@@ -122,6 +122,68 @@ func TestParseUnifiedRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestValidateUserRules(t *testing.T) {
+	// 1. Cas valide complet
+	valid := []byte(`{
+		"analyzer": {
+			"protected_brands": {
+				"MaBanque": ["https://mabanque.fr"]
+			},
+			"shorteners": ["short.ly"]
+		},
+		"session": {
+			"post_call_cooldown_seconds": 180,
+			"sensitive_packages": ["com.mabanque.app"]
+		}
+	}`)
+	spec, err := ValidateUserRules(valid)
+	if err != nil {
+		t.Fatalf("ValidateUserRules() a rejeté un fichier valide : %v", err)
+	}
+	if !slices.Contains(spec.Analyzer.ProtectedBrands["mabanque"], "mabanque.fr") {
+		t.Errorf("ValidateUserRules() n'a pas normalisé la marque et son domaine : %v", spec.Analyzer.ProtectedBrands)
+	}
+
+	// 2. Fichier vide
+	if _, err := ValidateUserRules([]byte("   ")); err == nil {
+		t.Error("ValidateUserRules() aurait dû rejeter un fichier vide")
+	}
+
+	// 3. Champ inconnu / faute de frappe ("protected_brand" au singulier)
+	unknownField := []byte(`{
+		"analyzer": {
+			"protected_brand": {
+				"mabanque": ["mabanque.fr"]
+			}
+		}
+	}`)
+	if _, err := ValidateUserRules(unknownField); err == nil {
+		t.Error("ValidateUserRules() aurait dû rejeter un champ JSON inconnu")
+	}
+
+	// 4. Marque sans domaine valide
+	emptyBrandDomains := []byte(`{
+		"analyzer": {
+			"protected_brands": {
+				"mabanque": ["   "]
+			}
+		}
+	}`)
+	if _, err := ValidateUserRules(emptyBrandDomains); err == nil {
+		t.Error("ValidateUserRules() aurait dû rejeter une marque sans domaine officiel valide")
+	}
+
+	// 5. Valeur négative dans session
+	negativeCooldown := []byte(`{
+		"session": {
+			"post_call_cooldown_seconds": -10
+		}
+	}`)
+	if _, err := ValidateUserRules(negativeCooldown); err == nil {
+		t.Error("ValidateUserRules() aurait dû rejeter une durée négative")
+	}
+}
+
 func TestNormalizeText(t *testing.T) {
 	input := "  Événement : Dernière Chançe à l'Hôpital ! Ça coûte 10€ pour ma sœur.  "
 	expected := "evenement : derniere chance a l'hopital ! ca coute 10€ pour ma soeur."

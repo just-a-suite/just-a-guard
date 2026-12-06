@@ -1,9 +1,11 @@
 package rules
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 )
@@ -51,6 +53,43 @@ type SessionSpec struct {
 	OTPKeywords             []string `json:"otp_keywords"`
 }
 
+// ValidateUserRules vérifie strictement le format d'un fichier de règles utilisateur (syntaxe, champs inconnus, cohérence et fusion).
+func ValidateUserRules(userJSON []byte) (UnifiedRules, error) {
+	if len(bytes.TrimSpace(userJSON)) == 0 {
+		return UnifiedRules{}, errors.New("le fichier de règles est vide")
+	}
+
+	// Décodage strict : rejette les fautes de frappe sur les noms de clés JSON
+	dec := json.NewDecoder(bytes.NewReader(userJSON))
+	dec.DisallowUnknownFields()
+
+	var user UnifiedRules
+	if err := dec.Decode(&user); err != nil {
+		return UnifiedRules{}, fmt.Errorf("syntaxe ou champ JSON invalide : %w", err)
+	}
+
+	if user.Session.PostCallCooldownSeconds < 0 || user.Session.OTPBurstWindowSeconds < 0 || user.Session.OTPBurstThreshold < 0 {
+		return UnifiedRules{}, errors.New("les durées et seuils de session ne peuvent pas être négatifs")
+	}
+
+	for brand, domains := range user.Analyzer.ProtectedBrands {
+		if NormalizeText(brand) == "" {
+			return UnifiedRules{}, errors.New("une clé de marque dans protected_brands est vide")
+		}
+		if len(cleanSlice(domains, CleanDomain)) == 0 {
+			return UnifiedRules{}, fmt.Errorf("la marque %q doit contenir au moins un domaine officiel valide", brand)
+		}
+	}
+
+	// Vérifie que la fusion avec default_rules.json fonctionne sans erreur
+	if _, err := ParseUnified(DefaultJSON(), userJSON); err != nil {
+		return UnifiedRules{}, err
+	}
+
+	normalizeRules(&user)
+	return user, nil
+}
+
 // ParseUnified désérialise, valide et normalise le fichier de règles principal (avec surcharges utilisateur optionnelles).
 func ParseUnified(mainJSON []byte, userOverrideJSON []byte) (UnifiedRules, error) {
 	var main UnifiedRules
@@ -76,6 +115,14 @@ func ParseUnified(mainJSON []byte, userOverrideJSON []byte) (UnifiedRules, error
 }
 
 func mergeUserOverrides(base *UnifiedRules, user UnifiedRules) {
+	activeVer := strings.TrimSuffix(strings.TrimSpace(base.Version), ":user")
+	if v := strings.TrimSuffix(strings.TrimSpace(user.Version), ":user"); v != "" {
+		activeVer = v
+	}
+	if activeVer != "" {
+		base.Version = activeVer + ":user"
+	}
+
 	base.Analyzer.Shorteners = append(base.Analyzer.Shorteners, user.Analyzer.Shorteners...)
 	base.Analyzer.RiskyTLDs = append(base.Analyzer.RiskyTLDs, user.Analyzer.RiskyTLDs...)
 	base.Analyzer.UrgencyKeywords = append(base.Analyzer.UrgencyKeywords, user.Analyzer.UrgencyKeywords...)

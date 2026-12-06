@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	rawGitHubBase       = "https://githubusercontent.com"
+	rawGitHubBase       = "https://raw.githubusercontent.com/just-a-suite/just-a-guard"
 	rulesRelativePath   = "core/rules/default_rules.json"
-	DefaultOpenPhishURL = "https://openphish.com"
+	DefaultOpenPhishURL = "https://openphish.com/feed.txt"
 
 	maxDownloadBytes = 5 * 1024 * 1024
 	rulesFileName    = "cached_rules.json"
@@ -236,6 +236,25 @@ func (u *Updater) SaveUserRules(userJSON []byte) error {
 	return atomicWriteFile(userPath, userJSON)
 }
 
+// ResetUserRules supprime les règles personnalisées de l'utilisateur et restaure les règles de base (cache ou embarquées).
+func (u *Updater) ResetUserRules() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	userPath := filepath.Join(u.cfg.StorageDir, userRulesFile)
+	if err := os.Remove(userPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	baseJSON := rules.DefaultJSON()
+	rulesPath := filepath.Join(u.cfg.StorageDir, rulesFileName)
+	if cachedBytes, err := os.ReadFile(rulesPath); err == nil {
+		baseJSON = cachedBytes
+	}
+
+	return applyUnifiedRules(baseJSON, nil)
+}
+
 func (u *Updater) collectFeedURLs() []string {
 	seen := make(map[string]bool)
 	var urls []string
@@ -354,7 +373,6 @@ func atomicWriteFile(destPath string, data []byte) error {
 	if err := tmpFile.Close(); err != nil {
 		return err
 	}
-
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		return err
 	}

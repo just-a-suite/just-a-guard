@@ -49,19 +49,25 @@ func (t *Tracker) UpdateCallState(inCall bool, isUnknownContact bool) Alert {
 	now := t.nowFunc()
 	asr := activeSessionRules.Load()
 
-	if inCall && isUnknownContact {
-		t.inUnknownCall = true
-		// Si l'utilisateur était DÉJÀ sur une app/page bancaire au moment où il décroche
-		if t.activeContext != "" && asr != nil && isSensitiveTarget(t.activeContext, asr) {
-			return Alert{
-				Level:   LevelCritical,
-				Reasons: []string{"Appel avec un numéro inconnu alors qu'une application ou page sensible est ouverte. Ne suivez aucune instruction de virement ou de validation."},
+	if inCall {
+		if isUnknownContact {
+			t.inUnknownCall = true
+			// Si l'utilisateur était DÉJÀ sur une app/page bancaire au moment où il décroche
+			if t.activeContext != "" && asr != nil && isSensitiveTarget(t.activeContext, asr) {
+				return Alert{
+					Level:   LevelCritical,
+					Reasons: []string{"Appel avec un numéro inconnu alors qu'une application ou page sensible est ouverte. Ne suivez aucune instruction de virement ou de validation."},
+				}
 			}
+		} else {
+			// Appel avec un contact connu : situation sûre, on réinitialise l'état et tout cooldown résiduel
+			t.inUnknownCall = false
+			t.lastCallEndedAt = time.Time{}
 		}
 		return Alert{Level: LevelSafe}
 	}
 
-	// Fin de l'appel inconnu (ou bascule vers un appel connu) : on démarre la fenêtre de rémanence (cooldown)
+	// Fin de l'appel inconnu : on démarre la fenêtre de rémanence (cooldown)
 	if t.inUnknownCall {
 		t.inUnknownCall = false
 		t.lastCallEndedAt = now
