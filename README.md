@@ -21,9 +21,9 @@ Les solutions classiques sont souvent payantes, complexes, ou interrogent des se
 ## ✨ Ce que fait `just-a-guard`
 
 1. **Analyse locale temps réel des messages & liens (Anti-Phishing) :**
-   * Détection structurelle des liens trompeurs (homoglyphes IDN/Punycode, pièges `@`, adresses IP brutes, domaines sosies, raccourcisseurs d'URL, extensions à risque).
-   * Comparaison instantanée avec une base locale de domaines officiels et de menaces connues.
-   * Repérage des schémas d'urgence artificielle et explication simple en français clair (*pourquoi* le message est risqué).
+   * Extraction intelligente des liens (avec ou sans `http://` / `www.`) et détection structurelle des pièges (homoglyphes IDN/Punycode, redirections `@`, adresses IP brutes, domaines sosies, raccourcisseurs d'URL, extensions à risque).
+   * Comparaison instantanée avec une base locale de domaines officiels et de menaces connues, protégée par une liste blanche de domaines racines partagés (`safe_root_domains`) pour éviter les faux positifs.
+   * Détection des usurpations de marque citées dans le texte du message et explication simple en français clair (*pourquoi* le message est risqué).
 
 2. **Garde-fou contextuel en direct (Anti-Ingénierie Sociale) :**
    * Détecte la combinaison critique : **Communication active (appel inconnu / visioconférence) + Accès à un contexte sensible (banque, crypto, code OTP)**.
@@ -34,8 +34,8 @@ Les solutions classiques sont souvent payantes, complexes, ou interrogent des se
 
 ## 🔒 Engagement Vie Privée (Analyse Hors-Ligne & Cloisonnement)
 
-* **Zéro fuite lors de l'analyse :** Lorsqu'un message ou un événement arrive, **aucune requête réseau n'est émise**. Les packages `analyzer`, `session` et `rules` n'importent aucune bibliothèque réseau (vérifié automatiquement par analyse statique AST dans nos tests unitaires) : vos données ne quittent jamais la mémoire vive de votre appareil.
-* **Mises à jour anonymes des définitions :** Un module cloisonné (`updater`) télécharge périodiquement en arrière-plan (et uniquement si vous l'autorisez) le fichier de définitions communautaires (`default_rules.json`) et les listes publiques de domaines malveillants (type *OpenPhish*), puis recharge le moteur à chaud sans redémarrage.
+* **Zéro fuite lors de l'analyse (vérifié par liste blanche AST) :** Lorsqu'un message ou un événement arrive, **aucune requête réseau ni aucun accès disque n'est émis**. Les packages `analyzer`, `session` et `rules` sont soumis à une liste blanche stricte d'imports vérifiée automatiquement par analyse statique AST dans nos tests unitaires (autorisant uniquement les packages de calcul pur en mémoire) : vos données ne quittent jamais la mémoire vive de votre appareil.
+* **Mises à jour anonymes des définitions :** Un module cloisonné (`updater`) télécharge périodiquement en arrière-plan (et uniquement si vous l'autorisez) le fichier de définitions communautaires (`default_rules.json`) et les listes publiques de domaines malveillants (type *OpenPhish* et flux additionnels), puis recharge le moteur à chaud sans redémarrage.
 * **Zéro compte, zéro télémétrie, zéro publicité :** Tout le code source est librement auditable sur ce dépôt.
 
 ---
@@ -46,32 +46,32 @@ Le dépôt est organisé en monorepo autour d'un moteur Go unique et portable, a
 
 ```text
 just-a-guard/
-├── core/                        # Moteur d'analyse 100 % Go (agnostique de l'OS)
-│   ├── go.mod                   # Module autonome : just-a-guard/core
-│   ├── guard.go                 # Façade publique FFI exposée aux clients (gomobile / Go)
-│   ├── types.go                 # Structures d'entrée/sortie plates (Verdict, ThreatLevel...)
-│   ├── guard_test.go            # Tests de bout en bout + vérification AST zéro-réseau
-│   ├── rules/                   # Définitions partagées (embarquées via //go:embed)
-│   │   ├── default_rules.json   # Fichier maître des règles (marques, banques, mots-clés)
-│   │   ├── rules.go             # Parsing unifié, normalisation et fusion règles utilisateur
-│   │   └── rules_test.go        # Validation de l'intégrité du JSON embarqué et des fusions
+├── core/                         # Moteur d'analyse 100 % Go (agnostique de l'OS)
+│   ├── go.mod                    # Module autonome : just-a-guard/core
+│   ├── guard.go                  # Façade publique FFI exposée aux clients (gomobile / Go)
+│   ├── types.go                  # Structures d'entrée/sortie plates (Verdict, ThreatLevel...)
+│   ├── guard_test.go             # Tests de bout en bout + vérification AST liste blanche
+│   ├── rules/                    # Définitions partagées (embarquées via //go:embed)
+│   │   ├── default_rules.json    # Fichier maître des règles (marques, banques, mots-clés, safe roots)
+│   │   ├── rules.go              # Parsing unifié, normalisation et fusion règles utilisateur
+│   │   └── rules_test.go         # Validation de l'intégrité du JSON embarqué et des fusions
 │   ├── cmd/
-│   │   └── cli/                 # Outil en ligne de commande pour tests et audits sur PC
+│   │   └── cli/                  # Outil en ligne de commande pour tests et audits sur PC
 │   └── internal/
-│       ├── analyzer/            # Analyse temps réel 100 % hors-ligne (zéro réseau)
-│       ├── session/             # Machine à états contextuelle (communication + action sensible)
-│       └── updater/             # Téléchargement cloisonné et cache disque atomique
-├── clients/                     # Enveloppes natives spécifiques à chaque plateforme
-│   ├── android/                 # Application Android native (Kotlin + Jetpack Compose)
-│   └── desktop/                 # [À venir] Agent Desktop (Wails / Fyne — Windows / Linux / macOS)
-├── scripts/                     # Automatisation des builds multi-cibles
-│   ├── build-android.sh         # Génère l'archive native Android (.aar via gomobile)
-│   └── build-cli.sh             # Compile la CLI multiplateforme
+│       ├── analyzer/             # Analyse temps réel 100 % hors-ligne (zéro réseau, zéro disque)
+│       ├── session/              # Machine à états contextuelle (communication + action sensible)
+│       └── updater/              # Téléchargement cloisonné multi-feeds et cache disque atomique
+├── clients/                      # Enveloppes natives spécifiques à chaque plateforme
+│   ├── android/                  # Application Android native (Kotlin + Jetpack Compose)
+│   └── desktop/                  # [À venir] Agent Desktop (Wails / Fyne — Windows / Linux / macOS)
+├── scripts/                      # Automatisation des builds multi-cibles
+│   ├── build-android.sh          # Génère l'archive native Android (.aar via gomobile)
+│   └── build-cli.sh              # Compile la CLI multiplateforme
 └── docs/
     └── ARCHITECTURE.md
 ```
 
-Pour comprendre le fonctionnement interne et les choix techniques, consultez [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Pour comprendre le fonctionnement interne et les choix techniques, consultez [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -110,5 +110,6 @@ Vous souhaitez ajouter un organisme français fréquemment usurpé ou une applic
 
 ## 📄 Licence
 
-Distribué sous licence **MIT** — libre d'utilisation, d'audit et d'amélioration.  
+Distribué sous licence **MIT** — libre d'utilisation, d'audit et d'amélioration.
 Créé par [@ysamu-dev](https://github.com) — membre de la famille **just-a-suite**.
+

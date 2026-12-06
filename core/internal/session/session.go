@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"just-a-guard/core/rules"
 )
@@ -60,8 +61,8 @@ func (t *Tracker) UpdateCallState(inCall bool, isUnknownContact bool) Alert {
 		return Alert{Level: LevelSafe}
 	}
 
-	// Fin de l'appel inconnu : on démarre la fenêtre de rémanence (cooldown)
-	if t.inUnknownCall && !inCall {
+	// Fin de l'appel inconnu (ou bascule vers un appel connu) : on démarre la fenêtre de rémanence (cooldown)
+	if t.inUnknownCall {
 		t.inUnknownCall = false
 		t.lastCallEndedAt = now
 	}
@@ -157,14 +158,41 @@ func (t *Tracker) isHighRiskCallWindow(rules *compiledSessionRules) bool {
 	return false
 }
 
-func isSensitiveTarget(target string, rules *compiledSessionRules) bool {
-	if rules.sensitivePackages[target] {
+func isSensitiveTarget(target string, csr *compiledSessionRules) bool {
+	if csr.sensitivePackages[target] {
 		return true
 	}
-	for _, dom := range rules.sensitiveDomains {
-		if target == dom || strings.HasSuffix(target, "."+dom) || strings.Contains(target, dom) {
+
+	// Nettoyage si target est une URL complète (ex: "https://sg.fr")
+	cleanHost := rules.CleanDomain(target)
+	for _, dom := range csr.sensitiveDomains {
+		if cleanHost == dom || strings.HasSuffix(cleanHost, "."+dom) {
 			return true
 		}
+		// Fallback pour les titres de fenêtres Desktop (ex: "BoursoBank — boursobank.com")
+		if containsDomainToken(target, dom) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsDomainToken vérifie la présence d'un domaine dans un texte/titre de fenêtre sans faux positif
+// sur des suffixes de mots (ex: évite que "sg.fr" ou "cic.fr" ne matche "trafic.fr").
+func containsDomainToken(text, domain string) bool {
+	idx := strings.Index(text, domain)
+	for idx != -1 {
+		end := idx + len(domain)
+		leftOK := idx == 0 || (!unicode.IsLetter(rune(text[idx-1])) && !unicode.IsDigit(rune(text[idx-1])) && text[idx-1] != '-')
+		rightOK := end == len(text) || (!unicode.IsLetter(rune(text[end])) && !unicode.IsDigit(rune(text[end])) && text[end] != '-')
+		if leftOK && rightOK {
+			return true
+		}
+		next := strings.Index(text[idx+1:], domain)
+		if next == -1 {
+			break
+		}
+		idx = idx + 1 + next
 	}
 	return false
 }
@@ -172,7 +200,7 @@ func isSensitiveTarget(target string, rules *compiledSessionRules) bool {
 func containsOTPKeyword(body string, csr *compiledSessionRules) bool {
 	normalized := rules.NormalizeText(body)
 	for _, kw := range csr.otpKeywords {
-		if strings.Contains(normalized, kw) {
+		if rules.ContainsWord(normalized, kw) {
 			return true
 		}
 	}

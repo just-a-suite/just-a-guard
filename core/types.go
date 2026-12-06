@@ -16,13 +16,13 @@ type Verdict struct {
 	RulesVersion  string
 }
 
-func (v Verdict) Reasons() []string {
-	if strings.TrimSpace(v.ReasonsJoined) == "" {
+func (v *Verdict) Reasons() []string {
+	if v == nil || strings.TrimSpace(v.ReasonsJoined) == "" {
 		return nil
 	}
 	return strings.Split(v.ReasonsJoined, "\n")
 }
 
-func (v Verdict) IsThreat() bool {
-	return v.Level > LevelSafe
+func (v *Verdict) IsThreat() bool {
+	return v != nil && v.Level > LevelSafe
 }

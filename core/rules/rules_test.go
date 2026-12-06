@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -30,19 +32,30 @@ func TestEmbeddedDefaultRulesIntegrity(t *testing.T) {
 	if len(parsed.Session.OTPKeywords) == 0 {
 		t.Error("Session.OTPKeywords ne doit pas être vide")
 	}
+
+	// Vérifie que tous les TLD du fichier par défaut commencent bien par un point
+	for _, tld := range parsed.Analyzer.RiskyTLDs {
+		if !strings.HasPrefix(tld, ".") {
+			t.Errorf("Le TLD %q doit commencer par un point", tld)
+		}
+	}
 }
 
 func TestParseUnifiedAndUserMerge(t *testing.T) {
 	userOverride := []byte(`{
 		"analyzer": {
-			"shorteners": ["custom.short"],
+			"shorteners": ["custom.short", "https://bit.ly"],
+			"risky_tlds": ["cfd", ".XYZ"],
 			"protected_brands": {
-				"mabanque": ["mabanque.fr"]
-			}
+				"  MaBanque  ": ["https://mabanque.fr"],
+				"AMELI": ["ameli.fr", "nouveau-ameli.fr"]
+			},
+			"urgency_keywords": ["  Échec de Livraison  "]
 		},
 		"session": {
 			"post_call_cooldown_seconds": 300,
-			"sensitive_packages": ["com.mabanque.app"]
+			"sensitive_packages": ["  COM.MaBanque.App  "],
+			"sensitive_domains": ["https://mabanque.fr"]
 		}
 	}`)
 
@@ -51,28 +64,47 @@ func TestParseUnifiedAndUserMerge(t *testing.T) {
 		t.Fatalf("ParseUnified avec surcharge utilisateur a échoué : %v", err)
 	}
 
-	// Vérifie que les règles de base sont conservées
-	if _, ok := merged.Analyzer.ProtectedBrands["ameli"]; !ok {
-		t.Error("La marque de base 'ameli' a disparu après la fusion")
+	// Vérifie la conservation et la fusion sans doublon sur une marque existante
+	ameliDomains, ok := merged.Analyzer.ProtectedBrands["ameli"]
+	if !ok {
+		t.Fatal("La marque de base 'ameli' a disparu après la fusion")
+	}
+	if !slices.Contains(ameliDomains, "nouveau-ameli.fr") {
+		t.Error("Le domaine utilisateur 'nouveau-ameli.fr' n'a pas été ajouté à 'ameli'")
+	}
+	if countOccurrences(ameliDomains, "ameli.fr") != 1 {
+		t.Error("Le domaine 'ameli.fr' a été dupliqué lors de la fusion")
 	}
 
-	// Vérifie que les règles utilisateur sont ajoutées
-	if _, ok := merged.Analyzer.ProtectedBrands["mabanque"]; !ok {
-		t.Error("La marque utilisateur 'mabanque' n'a pas été fusionnée")
+	// Vérifie la normalisation de la marque utilisateur et de son domaine
+	mbDomains, ok := merged.Analyzer.ProtectedBrands["mabanque"]
+	if !ok {
+		t.Fatal("La marque utilisateur 'mabanque' n'a pas été normalisée et fusionnée")
 	}
+	if !slices.Contains(mbDomains, "mabanque.fr") {
+		t.Errorf("Le domaine utilisateur aurait dû être nettoyé en 'mabanque.fr', obtenu : %v", mbDomains)
+	}
+
+	// Vérifie le dédoublonnage et le nettoyage des shorteners et TLD
+	if countOccurrences(merged.Analyzer.Shorteners, "bit.ly") != 1 {
+		t.Error("Le raccourcisseur 'bit.ly' aurait dû être nettoyé et dédoublonné")
+	}
+	if !slices.Contains(merged.Analyzer.RiskyTLDs, ".cfd") {
+		t.Error("Le TLD 'cfd' aurait dû être normalisé en '.cfd'")
+	}
+	if countOccurrences(merged.Analyzer.RiskyTLDs, ".xyz") != 1 {
+		t.Error("Le TLD '.XYZ' aurait dû être normalisé et dédoublonné")
+	}
+
+	// Vérifie la fusion Session
 	if merged.Session.PostCallCooldownSeconds != 300 {
 		t.Errorf("Cooldown attendu = 300, obtenu = %d", merged.Session.PostCallCooldownSeconds)
 	}
-
-	foundCustomPkg := false
-	for _, pkg := range merged.Session.SensitivePackages {
-		if pkg == "com.mabanque.app" {
-			foundCustomPkg = true
-			break
-		}
+	if !slices.Contains(merged.Session.SensitivePackages, "com.mabanque.app") {
+		t.Error("Le package utilisateur 'com.mabanque.app' n'a pas été normalisé et ajouté")
 	}
-	if !foundCustomPkg {
-		t.Error("Le package utilisateur 'com.mabanque.app' n'a pas été ajouté")
+	if !slices.Contains(merged.Session.SensitiveDomains, "mabanque.fr") {
+		t.Error("Le domaine sensible 'mabanque.fr' n'a pas été nettoyé et ajouté")
 	}
 }
 
@@ -91,10 +123,74 @@ func TestParseUnifiedRejectsInvalidJSON(t *testing.T) {
 }
 
 func TestNormalizeText(t *testing.T) {
-	input := "Événement : Dernière Chançe à l'Hôpital ! Ça coûte 10€."
-	expected := "evenement : derniere chance a l'hopital ! ca coute 10€."
+	input := "  Événement : Dernière Chançe à l'Hôpital ! Ça coûte 10€ pour ma sœur.  "
+	expected := "evenement : derniere chance a l'hopital ! ca coute 10€ pour ma soeur."
 
 	if got := NormalizeText(input); got != expected {
 		t.Errorf("NormalizeText() = %q, attendu %q", got, expected)
 	}
+}
+
+func TestContainsWord(t *testing.T) {
+	tests := []struct {
+		name     string
+		text     string
+		term     string
+		expected bool
+	}{
+		{
+			name:     "Marque courte isolée",
+			text:     NormalizeText("Votre dossier CAF a été mis à jour."),
+			term:     "caf",
+			expected: true,
+		},
+		{
+			name:     "Faux positif dans un mot plus long (café)",
+			text:     NormalizeText("On se retrouve au café à 14h ?"),
+			term:     "caf",
+			expected: false,
+		},
+		{
+			name:     "Faux positif dans un mot plus long (freelance)",
+			text:     NormalizeText("Je cherche un développeur freelance."),
+			term:     "free",
+			expected: false,
+		},
+		{
+			name:     "Marque encadrée par de la ponctuation",
+			text:     NormalizeText("[URGENT] Chronopost: votre colis est bloqué."),
+			term:     "chronopost",
+			expected: true,
+		},
+		{
+			name:     "Expression multi-mots",
+			text:     NormalizeText("Votre carte vitale arrive à expiration."),
+			term:     "carte vitale",
+			expected: true,
+		},
+		{
+			name:     "Terme vide",
+			text:     "texte quelconque",
+			term:     "",
+			expected: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ContainsWord(tc.text, tc.term); got != tc.expected {
+				t.Errorf("ContainsWord(%q, %q) = %v, attendu %v", tc.text, tc.term, got, tc.expected)
+			}
+		})
+	}
+}
+
+func countOccurrences(slice []string, target string) int {
+	count := 0
+	for _, v := range slice {
+		if v == target {
+			count++
+		}
+	}
+	return count
 }

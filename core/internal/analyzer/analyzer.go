@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"just-a-guard/core/rules"
 )
 
 type ThreatLevel int
@@ -22,30 +24,44 @@ type Result struct {
 }
 
 var (
-	urlRegex  = regexp.MustCompile(`(?i)\b((?:https?://|www\.)[^\s<>"{}|\\^` + "`" + `\[\]]+)`)
-	ipv4Regex = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`)
+	urlRegex      = regexp.MustCompile(`(?i)\b((?:https?://|www\.)[^\s<>"{}|\\^` + "`" + `\[\]]+)`)
+	bareHostRegex = regexp.MustCompile(`(?i)\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?:/[^\s<>"{}|\\^` + "`" + `\[\]]*)?)\b`)
+	ipv4Regex     = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`)
 )
 
 // AnalyzeMessage inspecte un texte en mémoire sans aucun accès réseau.
 func AnalyzeMessage(sender, body string) Result {
 	res := Result{Level: LevelSafe}
-	rules := activeRules.Load()
-	if rules == nil {
+	compiled := activeRules.Load()
+	if compiled == nil {
 		return res
 	}
 
-	normalized := normalizeText(body)
+	normalized := rules.NormalizeText(body)
 
-	// 1. Extraction et analyse des liens
-	rawURLs := urlRegex.FindAllString(body, -1)
+	// 1. Extraction et analyse des liens (avec ou sans schéma http/www)
+	rawURLs := extractAllURLs(body, compiled)
+	var hosts []string
 	for _, raw := range rawURLs {
-		analyzeURL(raw, rules, &res)
+		if h := analyzeURL(raw, compiled, &res); h != "" {
+			hosts = append(hosts, h)
+		}
 	}
 
-	// 2. Détection d'urgence psychologique
+	// 2. Détection d'usurpation de marque citée dans le texte mais absente des domaines officiels
+	if len(hosts) > 0 {
+		for brand, officialDomains := range compiled.protectedBrands {
+			if rules.ContainsWord(normalized, brand) && !anyHostOfficial(hosts, officialDomains) {
+				appendUniqueReason(&res, "Le message mentionne « "+brand+" » mais renvoie vers un site non officiel.")
+				escalate(&res, LevelCritical)
+			}
+		}
+	}
+
+	// 3. Détection d'urgence psychologique
 	urgencyHits := 0
-	for _, kw := range rules.urgencyKeywords {
-		if strings.Contains(normalized, kw) {
+	for _, kw := range compiled.urgencyKeywords {
+		if rules.ContainsWord(normalized, kw) {
 			urgencyHits++
 		}
 	}
@@ -55,7 +71,7 @@ func AnalyzeMessage(sender, body string) Result {
 		escalate(&res, LevelWarning)
 	}
 
-	// 3. Numéro mobile standard (06/07) envoyant un lien
+	// 4. Numéro mobile standard (06/07) envoyant un lien
 	cleanSender := strings.ReplaceAll(strings.TrimSpace(sender), " ", "")
 	if (strings.HasPrefix(cleanSender, "06") || strings.HasPrefix(cleanSender, "07") ||
 		strings.HasPrefix(cleanSender, "+336") || strings.HasPrefix(cleanSender, "+337")) && len(rawURLs) > 0 {
@@ -66,7 +82,65 @@ func AnalyzeMessage(sender, body string) Result {
 	return res
 }
 
-func analyzeURL(raw string, rules *compiledRules, res *Result) {
+func extractAllURLs(body string, compiled *compiledRules) []string {
+	found := urlRegex.FindAllString(body, -1)
+	seen := make(map[string]struct{}, len(found))
+	for _, u := range found {
+		seen[strings.ToLower(u)] = struct{}{}
+	}
+
+	// Capture les domaines nus (ex: "ameli-info.xyz" ou "bit.ly/abc") ignorés par urlRegex
+	for _, candidate := range bareHostRegex.FindAllString(body, -1) {
+		low := strings.ToLower(candidate)
+		alreadyCovered := false
+		for existing := range seen {
+			if strings.Contains(existing, low) {
+				alreadyCovered = true
+				break
+			}
+		}
+		if alreadyCovered {
+			continue
+		}
+
+		hostPart := low
+		if idx := strings.IndexByte(hostPart, '/'); idx != -1 {
+			hostPart = hostPart[:idx]
+		}
+
+		if isLikelyDomain(hostPart, compiled) {
+			found = append(found, candidate)
+			seen[low] = struct{}{}
+		}
+	}
+	return found
+}
+
+func isLikelyDomain(host string, compiled *compiledRules) bool {
+	if ipv4Regex.MatchString(host) || compiled.shorteners[host] || isKnownPhishingHost(host, compiled.knownPhishing) {
+		return true
+	}
+	for _, tld := range compiled.riskyTLDs {
+		if strings.HasSuffix(host, tld) {
+			return true
+		}
+	}
+	for _, officials := range compiled.protectedBrands {
+		if isOfficialHost(host, officials) {
+			return true
+		}
+	}
+	// Domaines standards courants (.fr, .com, .org, .net, .gouv.fr, .eu) avec au moins 2 lettres avant le point
+	commonTLDs := []string{".fr", ".com", ".net", ".org", ".gouv.fr", ".eu", ".co", ".io"}
+	for _, tld := range commonTLDs {
+		if strings.HasSuffix(host, tld) && len(host) > len(tld)+1 {
+			return true
+		}
+	}
+	return false
+}
+
+func analyzeURL(raw string, compiled *compiledRules, res *Result) string {
 	raw = strings.TrimRight(raw, ".,;:!?)")
 
 	if !strings.HasPrefix(strings.ToLower(raw), "http") {
@@ -74,7 +148,7 @@ func analyzeURL(raw string, rules *compiledRules, res *Result) {
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return
+		return ""
 	}
 
 	// Piège du "@" (Userinfo spoofing)
@@ -85,11 +159,11 @@ func analyzeURL(raw string, rules *compiledRules, res *Result) {
 
 	host := strings.ToLower(parsed.Hostname())
 	if host == "" {
-		return
+		return ""
 	}
 
 	// Base locale des domaines de phishing connus (OpenPhish / URLhaus / règles)
-	if isKnownPhishingHost(host, rules.knownPhishing) {
+	if isKnownPhishingHost(host, compiled.knownPhishing) {
 		appendUniqueReason(res, "Ce site est répertorié dans la base locale des menaces connues.")
 		escalate(res, LevelCritical)
 	}
@@ -107,34 +181,82 @@ func analyzeURL(raw string, rules *compiledRules, res *Result) {
 	}
 
 	// Raccourcisseur d'URL masquant la vraie destination
-	if rules.shorteners[host] {
+	if compiled.shorteners[host] {
 		appendUniqueReason(res, "Le lien masque sa vraie destination via un raccourcisseur d'URL.")
 		escalate(res, LevelWarning)
 	}
 
 	// Extensions fréquentes dans les campagnes de phishing
-	for _, tld := range rules.riskyTLDs {
+	for _, tld := range compiled.riskyTLDs {
 		if strings.HasSuffix(host, tld) {
 			appendUniqueReason(res, "Le site utilise une extension inhabituelle et risquée ("+tld+").")
 			escalate(res, LevelWarning)
 		}
 	}
 
-	// Détection de domaines sosies par segments
+	// Détection de domaines sosies par segments ou inclusion sur marque longue
 	tokens := tokenizeHost(host)
-	for brand, officialDomains := range rules.protectedBrands {
-		if containsToken(tokens, brand) && !isOfficialHost(host, officialDomains) {
+	for brand, officialDomains := range compiled.protectedBrands {
+		if matchesBrandInHost(host, tokens, brand) && !isOfficialHost(host, officialDomains) {
 			appendUniqueReason(res, "Le lien imite l'organisme « "+brand+" » mais ne pointe pas vers son site officiel.")
 			escalate(res, LevelCritical)
 		}
 	}
+
+	return host
+}
+
+func matchesBrandInHost(host string, tokens []string, brand string) bool {
+	if strings.Contains(brand, " ") {
+		parts := strings.Fields(brand)
+		for i := 0; i <= len(tokens)-len(parts); i++ {
+			if slices.Equal(tokens[i:i+len(parts)], parts) {
+				return true
+			}
+		}
+		// Teste aussi la version collée en préfixe/suffixe d'un token (ex: "assurancemaladie-info.fr")
+		joined := strings.Join(parts, "")
+		if len(joined) >= 6 {
+			for _, tok := range tokens {
+				if strings.HasPrefix(tok, joined) || strings.HasSuffix(tok, joined) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	if slices.Contains(tokens, brand) {
+		return true
+	}
+
+	// Pour les marques de 6 lettres et plus (ex: "chronopost", "colissimo", "boursobank"),
+	// détecte uniquement les collages en début ou fin de segment (ex: "monchronopost.xyz"),
+	// évitant ainsi les faux positifs au milieu d'un mot comme "fantaisie" pour "antai".
+	if len(brand) >= 6 {
+		for _, tok := range tokens {
+			if strings.HasPrefix(tok, brand) || strings.HasSuffix(tok, brand) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func anyHostOfficial(hosts []string, officials []string) bool {
+	for _, h := range hosts {
+		if isOfficialHost(h, officials) {
+			return true
+		}
+	}
+	return false
 }
 
 func isKnownPhishingHost(host string, known map[string]bool) bool {
 	if known[host] {
 		return true
 	}
-	// Vérifie également les domaines parents (ex: ://site-pirate.com si site-pirate.com est bloqué)
 	parts := strings.Split(host, ".")
 	for i := 1; i < len(parts)-1; i++ {
 		parent := strings.Join(parts[i:], ".")
@@ -149,10 +271,6 @@ func tokenizeHost(host string) []string {
 	return strings.FieldsFunc(host, func(r rune) bool {
 		return r == '.' || r == '-' || r == '_'
 	})
-}
-
-func containsToken(tokens []string, target string) bool {
-	return slices.Contains(tokens, target)
 }
 
 func containsNonASCII(s string) bool {
@@ -184,17 +302,4 @@ func appendUniqueReason(res *Result, reason string) {
 		return
 	}
 	res.Reasons = append(res.Reasons, reason)
-}
-
-func normalizeText(s string) string {
-	s = strings.ToLower(s)
-	replacer := strings.NewReplacer(
-		"é", "e", "è", "e", "ê", "e", "ë", "e",
-		"à", "a", "â", "a", "ä", "a",
-		"î", "i", "ï", "i",
-		"ô", "o", "ö", "o",
-		"ù", "u", "û", "u", "ü", "u",
-		"ç", "c", "’", "'",
-	)
-	return replacer.Replace(s)
 }

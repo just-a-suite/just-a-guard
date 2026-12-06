@@ -2,12 +2,14 @@ package core
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"just-a-guard/core/internal/analyzer"
 	"just-a-guard/core/internal/session"
 	"just-a-guard/core/internal/updater"
+	"just-a-guard/core/rules"
 )
 
 // Guard est la façade publique unique exposée aux clients Android (gomobile), Desktop et CLI.
@@ -69,9 +71,17 @@ func (g *Guard) AnalyzeIncomingMessage(sender, body string) *Verdict {
 		finalLevel = int(sessionAlert.Level)
 	}
 
-	var allReasons []string
-	allReasons = append(allReasons, staticRes.Reasons...)
-	allReasons = append(allReasons, sessionAlert.Reasons...)
+	allReasons := make([]string, 0, len(staticRes.Reasons)+len(sessionAlert.Reasons))
+	for _, r := range staticRes.Reasons {
+		if !slices.Contains(allReasons, r) {
+			allReasons = append(allReasons, r)
+		}
+	}
+	for _, r := range sessionAlert.Reasons {
+		if !slices.Contains(allReasons, r) {
+			allReasons = append(allReasons, r)
+		}
+	}
 
 	return &Verdict{
 		Level:         finalLevel,
@@ -100,10 +110,16 @@ func (g *Guard) NotifySensitiveContext(targetIdentifier string) *Verdict {
 	}
 }
 
-// SaveUserRules enregistre des règles personnalisées (JSON) et les active immédiatement.
+// SaveUserRules enregistre des règles personnalisées (JSON) et les active immédiatement dans analyzer et session.
 func (g *Guard) SaveUserRules(userJSON string) error {
 	if g.updater == nil {
-		return analyzer.ReloadRulesFromJSON([]byte(userJSON), nil)
+		unified, err := rules.ParseUnified(rules.DefaultJSON(), []byte(userJSON))
+		if err != nil {
+			return err
+		}
+		analyzer.ApplySpec(unified.Version, unified.Analyzer)
+		session.ApplySpec(unified.Version, unified.Session)
+		return nil
 	}
 	return g.updater.SaveUserRules([]byte(userJSON))
 }
