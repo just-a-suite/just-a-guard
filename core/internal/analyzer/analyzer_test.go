@@ -89,6 +89,20 @@ func TestAnalyzeMessage(t *testing.T) {
 			expectedReason: "imite l'organisme « ameli »",
 		},
 		{
+			name:           "Domaine nu sans http ni www (ameli-info.xyz)",
+			sender:         "0612345678",
+			body:           "Votre carte vitale expire demain, connectez-vous sur ameli-info.xyz",
+			expectedLevel:  LevelCritical,
+			expectedReason: "imite l'organisme « ameli »",
+		},
+		{
+			name:           "Marque citée dans le texte avec lien non officiel générique",
+			sender:         "INFO",
+			body:           "Chronopost : votre colis est bloqué, reprogrammez sur https://suivi-livraison-express.com",
+			expectedLevel:  LevelCritical,
+			expectedReason: "mentionne « chronopost »",
+		},
+		{
 			name:           "Domaine sosie ANTAI avec ponctuation finale",
 			sender:         "ANTAI",
 			body:           "Amende impayée : régularisez sur https://antai-amendes.com.",
@@ -154,7 +168,9 @@ func TestAnalyzeMessage(t *testing.T) {
 }
 
 func TestDynamicRulesReloadAndUserMerge(t *testing.T) {
-	defer ResetDefaultRules()
+	defer func() {
+		_ = ResetDefaultRules()
+	}()
 
 	remoteJSON := []byte(`{
 		"version": "2026.12.99",
@@ -181,8 +197,8 @@ func TestDynamicRulesReloadAndUserMerge(t *testing.T) {
 		t.Fatalf("ReloadRulesFromJSON a échoué : %v", err)
 	}
 
-	if CurrentRulesVersion() != "2026.12.99" {
-		t.Errorf("Version attendue 2026.12.99, obtenue %s", CurrentRulesVersion())
+	if CurrentRulesVersion() != "2026.12.99:user" {
+		t.Errorf("Version attendue 2026.12.99:user, obtenue %s", CurrentRulesVersion())
 	}
 
 	resVinted := AnalyzeMessage("VINTED", "Votre vente est finalisée : https://vinted-paiement-securise.fr")
@@ -204,7 +220,7 @@ func TestDynamicRulesReloadAndUserMerge(t *testing.T) {
 	if err := ReloadRulesFromJSON([]byte(`{}`), nil); err == nil {
 		t.Errorf("Un JSON vide aurait dû être rejeté")
 	}
-	if CurrentRulesVersion() != "2026.12.99" {
+	if CurrentRulesVersion() != "2026.12.99:user" {
 		t.Errorf("Les règles actives ont été écrasées malgré une erreur de chargement")
 	}
 }

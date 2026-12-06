@@ -124,6 +124,17 @@ func (g *Guard) SaveUserRules(userJSON string) error {
 	return g.updater.SaveUserRules([]byte(userJSON))
 }
 
+// ResetUserRules supprime les règles personnalisées de l'utilisateur et restaure les règles de base.
+func (g *Guard) ResetUserRules() error {
+	if g.updater == nil {
+		if err := analyzer.ResetDefaultRules(); err != nil {
+			return err
+		}
+		return session.ResetDefaultRules()
+	}
+	return g.updater.ResetUserRules()
+}
+
 // SyncDefinitions met à jour les listes de menaces publiques en arrière-plan (seule méthode utilisant le réseau).
 // Retourne la version des règles actives après synchronisation.
 func (g *Guard) SyncDefinitions(timeoutSeconds int) (string, error) {
