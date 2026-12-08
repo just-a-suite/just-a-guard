@@ -17,6 +17,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 object AlertHelper {
 
+    const val EXTRA_OPEN_TAB = "extra_open_tab"
+    const val EXTRA_ALERT_ID = "extra_alert_id"
+
     private const val CHANNEL_CRITICAL_ID = "just_a_guard_critical"
     private const val CHANNEL_WARNING_ID = "just_a_guard_warning"
     private const val GROUP_ALERTS = "org.justasuite.guard.ALERTS"
@@ -67,6 +70,9 @@ object AlertHelper {
         lastAlertSignature = signature
         lastAlertTimestamp = now
 
+        // Enregistre systématiquement dans les 5 dernières alertes (même si la notif système est masquée)
+        val record = GuardManager.recordThreatAlert(context, sourceTitle, verdict)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -91,7 +97,9 @@ object AlertHelper {
         val notificationId = idCounter.incrementAndGet()
 
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, AppTab.ALERTS.name)
+            putExtra(EXTRA_ALERT_ID, record.id)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -114,7 +122,7 @@ object AlertHelper {
             .setContentIntent(pendingIntent)
             .build()
 
-        GuardLogger.i("Alert", "Affichage notification ID=$notificationId | canal=$channelId | titre='$title'")
+        GuardLogger.i("Alert", "Affichage notification ID=$notificationId | alertId=${record.id} | titre='$title'")
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
 }

@@ -73,4 +73,7 @@ dependencies {
 
     // Bibliothèque native générée depuis le moteur Go (core/)
     implementation(files("libs/justaguard.aar"))
+
+    // Icones
+    implementation(libs.androidx.compose.material.icons.extended)
 }
